@@ -470,26 +470,26 @@ var emsocket_get_joincode;
 
 // Called when the wasm module is ready
 function emloop_ready() {
-    emloop_init_fs = cwrap("emloop_init_fs", null, ["number"]);
-    emloop_install_pack = cwrap("emloop_install_pack", null, ["number", "number", "number", "number"]);
-    emloop_remove_pack = cwrap("emloop_remove_pack", null, ["number"]);
-    emloop_disk_usage = cwrap("emloop_disk_usage", null, ["number", "number"]);
-    emloop_delete_world = cwrap("emloop_delete_world", null, ["number"]);
-    emloop_zip_world = cwrap("emloop_zip_world", null, ["number"]);
-    emloop_install_zip = cwrap("emloop_install_zip", null,
+    emloop_init_fs = Module.cwrap("emloop_init_fs", null, ["number"]);
+    emloop_install_pack = Module.cwrap("emloop_install_pack", null, ["number", "number", "number", "number"]);
+    emloop_remove_pack = Module.cwrap("emloop_remove_pack", null, ["number"]);
+    emloop_disk_usage = Module.cwrap("emloop_disk_usage", null, ["number", "number"]);
+    emloop_delete_world = Module.cwrap("emloop_delete_world", null, ["number"]);
+    emloop_zip_world = Module.cwrap("emloop_zip_world", null, ["number"]);
+    emloop_install_zip = Module.cwrap("emloop_install_zip", null,
                                ["number", "number", "number", "number", "number", "number"]);
-    emloop_set_conf = cwrap("emloop_set_conf", null, ["number", "number"]);
-    emloop_invoke_main = cwrap("emloop_invoke_main", null, ["number", "number"]);
-    emloop_request_exit = cwrap("emloop_request_exit", null, []);
-    emloop_terminal_input = cwrap("emloop_terminal_input", null, ["number", "number"]);
-    emloop_terminal_resize = cwrap("emloop_terminal_resize", null, ["number", "number"]);
-    irrlicht_resize = cwrap("irrlicht_resize", null, ["number", "number"]);
-    irrlicht_set_clipboard = cwrap("irrlicht_set_clipboard", null, ["number"]);
-    irrlicht_paste = cwrap("irrlicht_paste", null, []);
-    emsocket_init = cwrap("emsocket_init", null, []);
-    emsocket_set_proxy = cwrap("emsocket_set_proxy", null, ["number"]);
-    emsocket_get_address = cwrap("emsocket_get_address", "number", ["number", "number"]);
-    emsocket_get_joincode = cwrap("emsocket_get_joincode", "number", ["number", "number"]);
+    emloop_set_conf = Module.cwrap("emloop_set_conf", null, ["number", "number"]);
+    emloop_invoke_main = Module.cwrap("emloop_invoke_main", null, ["number", "number"]);
+    emloop_request_exit = Module.cwrap("emloop_request_exit", null, []);
+    emloop_terminal_input = Module.cwrap("emloop_terminal_input", null, ["number", "number"]);
+    emloop_terminal_resize = Module.cwrap("emloop_terminal_resize", null, ["number", "number"]);
+    irrlicht_resize = Module.cwrap("irrlicht_resize", null, ["number", "number"]);
+    irrlicht_set_clipboard = Module.cwrap("irrlicht_set_clipboard", null, ["number"]);
+    irrlicht_paste = Module.cwrap("irrlicht_paste", null, []);
+    emsocket_init = Module.cwrap("emsocket_init", null, []);
+    emsocket_set_proxy = Module.cwrap("emsocket_set_proxy", null, ["number"]);
+    emsocket_get_address = Module.cwrap("emsocket_get_address", "number", ["number", "number"]);
+    emsocket_get_joincode = Module.cwrap("emsocket_get_joincode", "number", ["number", "number"]);
     mtScheduler.setCondition("wasmReady");
 }
 
