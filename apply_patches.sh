@@ -12,5 +12,6 @@ cd "$EMSDK_ROOT"
 
 patch -p1 < "$BASE_DIR/emsdk_dirperms.patch"
 patch -p1 < "$BASE_DIR/emsdk_openat.patch"
+patch -p1 < "$BASE_DIR/emsdk_libegl.patch"
 patch -p1 < "$BASE_DIR/emsdk_jspi.patch"
 patch -p1 < "$BASE_DIR/emsdk_wasmfs_opfs_subdir.patch"

@@ -1,0 +1,209 @@
+--- emsdk-orig/upstream/emscripten/src/lib/libegl.js	2026-11-20 22:28:07.000000000 -0500
++++ emsdk/upstream/emscripten/src/lib/libegl.js	2026-11-26 22:30:24.117708112 -0500
+@@ -101,7 +101,7 @@
+   },
+ 
+   // EGLAPI EGLDisplay EGLAPIENTRY eglGetDisplay(EGLNativeDisplayType display_id);
+-  eglGetDisplay__proxy: 'sync',
++  eglGetDisplay__proxy: 'none',
+   eglGetDisplay: (nativeDisplayType) => {
+     EGL.setErrorCode(EGL_SUCCESS);
+     // Emscripten EGL implementation "emulates" X11, and eglGetDisplay is
+@@ -114,7 +114,7 @@
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglInitialize(EGLDisplay dpy, EGLint *major, EGLint *minor);
+-  eglInitialize__proxy: 'sync',
++  eglInitialize__proxy: 'none',
+   eglInitialize: (display, majorVersion, minorVersion) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -132,7 +132,7 @@
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglTerminate(EGLDisplay dpy);
+-  eglTerminate__proxy: 'sync',
++  eglTerminate__proxy: 'none',
+   eglTerminate: (display) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -147,17 +147,17 @@
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglGetConfigs(EGLDisplay dpy, EGLConfig *configs, EGLint config_size, EGLint *num_config);
+-  eglGetConfigs__proxy: 'sync',
++  eglGetConfigs__proxy: 'none',
+   eglGetConfigs: (display, configs, config_size, numConfigs) =>
+     EGL.chooseConfig(display, 0, configs, config_size, numConfigs),
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list, EGLConfig *configs, EGLint config_size, EGLint *num_config);
+-  eglChooseConfig__proxy: 'sync',
++  eglChooseConfig__proxy: 'none',
+   eglChooseConfig: (display, attrib_list, configs, config_size, numConfigs) =>
+     EGL.chooseConfig(display, attrib_list, configs, config_size, numConfigs),
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglGetConfigAttrib(EGLDisplay dpy, EGLConfig config, EGLint attribute, EGLint *value);
+-  eglGetConfigAttrib__proxy: 'sync',
++  eglGetConfigAttrib__proxy: 'none',
+   eglGetConfigAttrib: (display, config, attribute, value) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -274,7 +274,7 @@
+   },
+ 
+   // EGLAPI EGLSurface EGLAPIENTRY eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config, EGLNativeWindowType win, const EGLint *attrib_list);
+-  eglCreateWindowSurface__proxy: 'sync',
++  eglCreateWindowSurface__proxy: 'none',
+   eglCreateWindowSurface: (display, config, win, attrib_list) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -293,7 +293,7 @@
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglDestroySurface(EGLDisplay display, EGLSurface surface);
+-  eglDestroySurface__proxy: 'sync',
++  eglDestroySurface__proxy: 'none',
+   eglDestroySurface: (display, surface) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -315,7 +315,7 @@
+ 
+ 
+   // EGLAPI EGLContext EGLAPIENTRY eglCreateContext(EGLDisplay dpy, EGLConfig config, EGLContext share_context, const EGLint *attrib_list);
+-  eglCreateContext__proxy: 'sync',
++  eglCreateContext__proxy: 'none',
+   eglCreateContext: (display, config, hmm, contextAttribs) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -378,7 +378,7 @@
+ 
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglDestroyContext(EGLDisplay dpy, EGLContext context);
+-  eglDestroyContext__proxy: 'sync',
++  eglDestroyContext__proxy: 'none',
+   eglDestroyContext: (display, context) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -398,7 +398,7 @@
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglQuerySurface(EGLDisplay dpy, EGLSurface surface, EGLint attribute, EGLint *value);
+-  eglQuerySurface__proxy: 'sync',
++  eglQuerySurface__proxy: 'none',
+   eglQuerySurface: (display, surface, attribute, value) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -464,7 +464,7 @@
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglQueryContext(EGLDisplay dpy, EGLContext ctx, EGLint attribute, EGLint *value);
+-  eglQueryContext__proxy: 'sync',
++  eglQueryContext__proxy: 'none',
+   eglQueryContext: (display, context, attribute, value) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -503,13 +503,13 @@
+   },
+ 
+   // EGLAPI EGLint EGLAPIENTRY eglGetError(void);
+-  eglGetError__proxy: 'sync',
++  eglGetError__proxy: 'none',
+   eglGetError: () => EGL.errorCode,
+ 
+   // EGLAPI const char * EGLAPIENTRY eglQueryString(EGLDisplay dpy, EGLint name);
+   // The allocated strings are cached and never freed.
+   eglQueryString__noleakcheck: true,
+-  eglQueryString__proxy: 'sync',
++  eglQueryString__proxy: 'none',
+   eglQueryString: (display, name) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -533,7 +533,7 @@
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglBindAPI(EGLenum api);
+-  eglBindAPI__proxy: 'sync',
++  eglBindAPI__proxy: 'none',
+   eglBindAPI: (api) => {
+     if (api == EGL_OPENGL_ES_API) {
+       EGL.setErrorCode(EGL_SUCCESS);
+@@ -545,21 +545,21 @@
+   },
+ 
+   // EGLAPI EGLenum EGLAPIENTRY eglQueryAPI(void);
+-  eglQueryAPI__proxy: 'sync',
++  eglQueryAPI__proxy: 'none',
+   eglQueryAPI: () => {
+     EGL.setErrorCode(EGL_SUCCESS);
+     return EGL_OPENGL_ES_API;
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglWaitClient(void);
+-  eglWaitClient__proxy: 'sync',
++  eglWaitClient__proxy: 'none',
+   eglWaitClient: () => {
+     EGL.setErrorCode(EGL_SUCCESS);
+     return EGL_TRUE;
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglWaitNative(EGLint engine);
+-  eglWaitNative__proxy: 'sync',
++  eglWaitNative__proxy: 'none',
+   eglWaitNative: (nativeEngineId) => {
+     EGL.setErrorCode(EGL_SUCCESS);
+     return EGL_TRUE;
+@@ -570,7 +570,7 @@
+   eglWaitGL: 'eglWaitClient',
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglSwapInterval(EGLDisplay dpy, EGLint interval);
+-  eglSwapInterval__proxy: 'sync',
++  eglSwapInterval__proxy: 'none',
+   eglSwapInterval: (display, interval) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -584,7 +584,7 @@
+   },
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx);
+-  eglMakeCurrent__proxy: 'sync',
++  eglMakeCurrent__proxy: 'none',
+   eglMakeCurrent: (display, draw, read, context) => {
+     if (display != eglDefaultDisplay) {
+       EGL.setErrorCode(EGL_BAD_DISPLAY);
+@@ -610,11 +610,11 @@
+   },
+ 
+   // EGLAPI EGLContext EGLAPIENTRY eglGetCurrentContext(void);
+-  eglGetCurrentContext__proxy: 'sync',
++  eglGetCurrentContext__proxy: 'none',
+   eglGetCurrentContext: () => EGL.currentContext,
+ 
+   // EGLAPI EGLSurface EGLAPIENTRY eglGetCurrentSurface(EGLint readdraw);
+-  eglGetCurrentSurface__proxy: 'sync',
++  eglGetCurrentSurface__proxy: 'none',
+   eglGetCurrentSurface: (readdraw) => {
+     if (readdraw == EGL_READ) {
+       return EGL.currentReadSurface;
+@@ -627,11 +627,11 @@
+   },
+ 
+   // EGLAPI EGLDisplay EGLAPIENTRY eglGetCurrentDisplay(void);
+-  eglGetCurrentDisplay__proxy: 'sync',
++  eglGetCurrentDisplay__proxy: 'none',
+   eglGetCurrentDisplay: () => EGL.currentContext ? eglDefaultDisplay : EGL_NO_DISPLAY,
+ 
+   // EGLAPI EGLBoolean EGLAPIENTRY eglSwapBuffers(EGLDisplay dpy, EGLSurface surface);
+-  eglSwapBuffers__proxy: 'sync',
++  eglSwapBuffers__proxy: 'none',
+   eglSwapBuffers: (dpy, surface) => {
+     if (!EGL.defaultDisplayInitialized) {
+       EGL.setErrorCode(EGL_NOT_INITIALIZED);
+@@ -650,7 +650,7 @@
+     return EGL_FALSE;
+   },
+ 
+-  eglReleaseThread__proxy: 'sync',
++  eglReleaseThread__proxy: 'none',
+   eglReleaseThread: () => {
+     // Equivalent to eglMakeCurrent with EGL_NO_CONTEXT and EGL_NO_SURFACE.
+     EGL.currentContext = EGL_NO_CONTEXT;
