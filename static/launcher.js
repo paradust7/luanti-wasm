@@ -2143,7 +2143,7 @@ class LuantiLauncher {
         // 'kind:name' -> a promise settled once the module has installed it
         // from a zip.
         this.zipInstalls = new Map();
-        this.proxyUrl = "wss://luanti.dustlabs.io/proxy";
+        this.proxyUrl = "wss://luanti.dustlabs.io:7777/";
         this.packsDir = DEFAULT_PACKS_DIR;
         this.packsDirIsCors = false;
         this.conf = new Map();

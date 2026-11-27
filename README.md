@@ -55,20 +55,23 @@ certs.pack) on every run.
 Network Play
 ------------
 
-By default, the proxy server is set to `wss://luanti.dustlabs.io/proxy` (see static/launcher.js).
-This is necessary for network play, since websites cannot open normal TCP/UDP sockets. This proxy
-is located in California. There are regional proxies which may perform better depending on your
-location:
+By default, the proxy server is set to `wss://luanti.dustlabs.io:7777/` (in static/launcher.js),
+which is the test development server. This is necessary for ContentDB and network play, since
+websites cannot open normal TCP/UDP sockets. This proxy is located in California. There are
+regional proxies which may perform better depending on your location, but until
+`luanti.dustlabs.io` is officially launched, they may only be online intermittently.
 
-North America (Dallas) - wss://na1.dustlabs.io/mtproxy
-South America (Sao Paulo) - wss://sa1.dustlabs.io/mtproxy
-Europe (Frankfurt) - wss://eu1.dustlabs.io/mtproxy
-Asia (Singapore) - wss://ap1.dustlabs.io/mtproxy
-Australia (Melbourne) - wss://ap2.dustlabs.io/mtproxy
+North America (Dallas)    - wss://luanti-na.dustlabs.io:7777/
+South America (Sao Paulo) - wss://luanti-sa.dustlabs.io:7777/
+Europe (Frankfurt)        - wss://luanti-eu.dustlabs.io:7777/
+Asia (Singapore)          - wss://luanti-as.dustlabs.io:7777/
+Australia (Melbourne)     - wss://luanti-oc.dustlabs.io:7777/
 
-You could also roll your own own custom proxy server. The client code is here:
+If you wish to run your own proxy, the experimental Rust proxy is available at:
 
-https://github.com/paradust7/webshims/blob/main/src/emsocket/proxy.js
+https://github.com/paradust7/lwproxy
+
+This is a security-critical, internet-facing service, so use at your own risk.
 
 Custom Emscripten
 -----------------
