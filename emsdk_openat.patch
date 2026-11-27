@@ -1,6 +1,6 @@
---- emsdk-orig/upstream/emscripten/system/lib/wasmfs/syscalls.cpp	2025-08-01 07:41:57.000000000 -0700
-+++ emsdk/upstream/emscripten/system/lib/wasmfs/syscalls.cpp	2025-08-15 16:33:54.362786310 -0700
-@@ -576,7 +576,9 @@
+--- emsdk-orig/upstream/emscripten/system/lib/wasmfs/syscalls.cpp	2026-11-20 22:28:08.000000000 -0500
++++ emsdk/upstream/emscripten/system/lib/wasmfs/syscalls.cpp	2026-11-26 20:46:34.157646277 -0500
+@@ -613,7 +613,9 @@
    mode_t mode = 0;
    va_list v1;
    va_start(v1, flags);
@@ -10,4 +10,4 @@
 +  }
    va_end(v1);
  
-   return doOpen(path::parseParent((char*)path, dirfd), flags, mode);
+   return doOpen(path::parseParent(path, dirfd), flags, mode);

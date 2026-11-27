@@ -1,6 +1,6 @@
---- emsdk-orig/upstream/emscripten/src/lib/libwasmfs_opfs.js
-+++ emsdk/upstream/emscripten/src/lib/libwasmfs_opfs.js
-@@ -86,6 +86,16 @@
+--- emsdk-orig/upstream/emscripten/src/lib/libwasmfs_opfs.js	2026-11-20 22:28:07.000000000 -0500
++++ emsdk/upstream/emscripten/src/lib/libwasmfs_opfs.js	2026-11-26 20:46:34.158993609 -0500
+@@ -81,6 +81,16 @@
        // (it complains on a duplicate type annotation), so just suppress it.
        /** @suppress {checkTypes} */
        let root = await navigator.storage.getDirectory();

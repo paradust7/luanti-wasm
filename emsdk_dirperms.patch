@@ -1,7 +1,6 @@
-diff -urN emsdk-orig/upstream/emscripten/system/lib/wasmfs/wasmfs.cpp emsdk/upstream/emscripten/system/lib/wasmfs/wasmfs.cpp
---- emsdk-orig/upstream/emscripten/system/lib/wasmfs/wasmfs.cpp	2025-08-01 07:41:57.000000000 -0700
-+++ emsdk/upstream/emscripten/system/lib/wasmfs/wasmfs.cpp	2025-08-14 04:45:14.725458035 -0700
-@@ -174,7 +174,7 @@
+--- emsdk-orig/upstream/emscripten/system/lib/wasmfs/wasmfs.cpp	2026-11-20 22:28:08.000000000 -0500
++++ emsdk/upstream/emscripten/system/lib/wasmfs/wasmfs.cpp	2026-11-26 20:46:34.156788076 -0500
+@@ -162,7 +162,7 @@
      }
  
      auto inserted =
