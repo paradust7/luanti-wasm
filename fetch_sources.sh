@@ -22,4 +22,4 @@ getrepo zstd "https://github.com/facebook/zstd.git" f8745da6ff1ad1e7bab384bd1f9d
 
 # These repos are part of the fork
 getrepo webshims "https://github.com/paradust7/webshims.git" 70653a91c974aa2b20df09a39f858d92e663c1a7
-getrepo luanti "https://github.com/paradust7/luanti.git" 3896a598dda518480cfa34298fa44432f63fed75
+getrepo luanti "https://github.com/paradust7/luanti.git" 43981ea515ae40ca6dc625fec959775082013526

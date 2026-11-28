@@ -22,19 +22,24 @@ Installation
 If the build completes successfully, the www/ directory will contain the entire application. This 
 includes an `.htaccess` file which sets headers that are required (by browsers) to load the app. 
 If your webserver does not recognize `.htaccess` files, you may need to set the headers in
-another way.
+another way. See `static/htaccess_release` for details.
 
 Persistent Storage
 ------------------
 
-If the browser provides an origin private file system (OPFS), the whole `/luanti` tree is kept
-there instead of in memory. A data pack is only downloaded and unpacked when its contents change.
+Where `/luanti` lives is chosen by the page, with `LuantiLauncher.setStorage()` called straight
+after the launcher is created. `index.html` takes it from the `storage` URL parameter:
 
-What is mounted is the OPFS directory `luanti`, not the OPFS root. WasmFS has no way to root a
-backend at a subdirectory, so `emsdk_wasmfs_opfs_subdir.patch` makes the OPFS backend do this.
+    ?storage=volume   OPFS, with everything inside a single file (default, see below)
+    ?storage=opfs     the origin private file system (OPFS), one OPFS file per file
+    ?storage=memory   nothing is kept after the page closes
 
-Each pack records the URL it was installed from (`luanti/.packs/<name>.ver`) along with the list
-of files it wrote (`luanti/.packs/<name>.files`). Since pack URLs contain the release id and are
+If persistent storage was asked for and cannot be used, the launcher stops and says why (through
+`onerror`) rather than carrying on in memory.
+
+With either persistent mode, a data pack is only downloaded and unpacked when its contents change.
+Each pack records the URL it was installed from (`/luanti/.packs/<name>.ver`) along with the list
+of files it wrote (`/luanti/.packs/<name>.files`). Since pack URLs contain the release id and are
 served immutable, a new release invalidates the packs: the files the old version wrote are removed
 and the new ones unpacked, leaving worlds and installed content alone.
 
@@ -44,10 +49,32 @@ is not overwritten on the next launch.
 `launch()` calls `navigator.storage.persist()`. The browser may still evict the saved worlds under
 storage pressure. Chrome and Safari decide whether to honor this silently, Firefox asks the user.
 
-The `storage` URL parameter overrides this feature:
+### opfs
 
-    ?storage=auto     use OPFS when available (default)
-    ?storage=memory   never use OPFS
+What is mounted is the OPFS directory `luanti`, not the OPFS root. WasmFS has no way to root a
+backend at a subdirectory, so `emsdk_wasmfs_opfs_subdir.patch` makes the OPFS backend do this.
+Every file operation is a round trip to the browser, which makes installing a game or starting a
+world with thousands of files slow, and very slow on Firefox.
+
+### volume
+
+The whole tree is kept in a SQLite database stored in the OPFS file `luanti.vol` (plus
+`luanti.vol-journal`), through a WasmFS backend in `src/volume_backend.cpp` of the Luanti fork.
+Only SQLite page-cache misses and writes reach OPFS, so this is about as fast as memory, on Firefox
+as well as Chrome.
+
+- `static/volworker.js` is the only worker that touches the OPFS file (Firefox allows just one
+  handle per file). Block reads and writes reach it through shared memory.
+- Writes are committed every half second, and whenever the page is hidden or closed. A crash loses
+  at most the last half second; SQLite's journal keeps the volume itself consistent.
+- Modification times are not stored: they are only correct for changes made since the page
+  loaded. Luanti does not use them.
+- When free space makes up a quarter of the file (and at least 32 MiB), the file is shrunk in the
+  background, 16 MiB at a time.
+- The storage lock is taken before the volume is opened, so a second window waits (or gives up)
+  instead of opening it too.
+- The launcher's own OPFS readers (`gameInfo()`, `listWorlds()`, disk usage and the like) do not
+  look inside the volume, and report nothing in this mode.
 
 The CA certificate bundle installs to `/etc/ssl/certs`, outside of OPFS, so are unpacked (from
 certs.pack) on every run.

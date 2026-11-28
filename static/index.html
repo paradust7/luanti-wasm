@@ -212,6 +212,17 @@
           tcon_print("", "Data Packs: " + JSON.stringify(args.packs, null, '    '));
 
           mtl = new LuantiLauncher();
+          // ?storage=volume (the default), opfs or memory. See setStorage().
+          const storage = new URLSearchParams(window.location.search).get('storage') || 'volume';
+          try {
+              mtl.setStorage(storage);
+          } catch (err) {
+              tcon_print("", "**************** FATAL ERROR ******************");
+              tcon_print("", `${err.message}. Use ?storage=memory, ?storage=opfs or ?storage=volume.`);
+              tcon_print("", "***********************************************");
+              return;
+          }
+          tcon_print("", "Storage: " + storage);
           mtl.addPacks(args.packs);
           mtl.onprint = (text) => {
               tcon_print("", text);

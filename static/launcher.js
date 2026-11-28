@@ -494,8 +494,50 @@ function emloop_ready() {
 }
 
 // Ask the wasm module to mount /luanti. It answers with emloop_fs_ready().
+// Storage modes, as emloop_init_fs() numbers them.
+const STORAGE_MODES = { memory: 0, opfs: 1, volume: 2 };
+
 function initFs() {
-    emloop_init_fs(mtLauncher.storageAvailable ? 1 : 0);
+    const mode = STORAGE_MODES[mtLauncher.storageMode];
+    if (mode == 2) {
+        // The volume's device worker owns the OPFS file and serves block I/O
+        // to every thread through shared memory. See volume_backend.cpp.
+        const addr = Module._volume_req_addr();
+        const w = new NativeWorker(RELEASE_DIR + '/volworker.js');
+        // If the script cannot be loaded or run (a 404, a missing COEP header
+        // on it, a CSP block), the worker never reports in and the module
+        // would wait for it forever. Report the failure on its behalf.
+        w.addEventListener('error', (event) => {
+            event.preventDefault();
+            volumeWorkerFailed(addr,
+                `${RELEASE_DIR}/volworker.js failed to load or run` +
+                (event.message ? ` (${event.message})` : '') +
+                '. Check that it exists and is served with the same ' +
+                'Cross-Origin-Embedder-Policy header as the page.');
+        });
+        w.postMessage({ buffer: HEAPU8.buffer, addr: addr });
+        mtLauncher.volumeWorker = w;
+    }
+    emloop_init_fs(mode);
+}
+
+// Fails the volume's device worker from the page: writes `message` into the
+// request slot and marks the worker as failed, as volworker.js itself would.
+// Does nothing once the worker has reported in, either way.
+// Mirrors struct DevReq in volume_backend.cpp.
+function volumeWorkerFailed(addr, message) {
+    const READY = 8, ERROR_BYTES = 40, ERROR_LEN = 256;
+    const i32 = new Int32Array(HEAPU8.buffer, addr, 10);
+    if (Atomics.load(i32, READY) != 0) {
+        return;
+    }
+    const bytes = new TextEncoder().encode(message).subarray(0, ERROR_LEN - 1);
+    const dst = new Uint8Array(HEAPU8.buffer, addr + ERROR_BYTES, ERROR_LEN);
+    dst.fill(0);
+    dst.set(bytes);
+    if (Atomics.compareExchange(i32, READY, 0, -1) == 0) {
+        Atomics.notify(i32, READY);
+    }
 }
 
 // Resolves to true once the wasm module reports that /luanti is backed by OPFS.
@@ -503,14 +545,42 @@ var mtFsActiveResolve;
 const mtFsActive = new Promise((resolve) => { mtFsActiveResolve = resolve; });
 
 // Called by the wasm module once /luanti has a backend. `active` is 1 if that
-// backend is OPFS, meaning the tree survives a page reload.
+// backend is persistent, meaning the tree survives a page reload.
 function emloop_fs_ready(active) {
     mtLauncher.storageActive = (active != 0);
     consolePrint(mtLauncher.storageActive
-        ? "Persistent storage (OPFS) is enabled"
-        : "Persistent storage is not available; worlds will be lost when this page closes");
+        ? `Persistent storage (${mtLauncher.storageMode}) is enabled`
+        : "Storage is in memory; worlds will be lost when this page closes");
     mtFsActiveResolve(mtLauncher.storageActive);
     mtScheduler.setCondition("fsReady");
+}
+
+// Called by the wasm module instead of emloop_fs_ready() if the storage that
+// was asked for could not be set up. Nothing more happens after this.
+function emloop_fs_failed(message) {
+    mtLauncher.failStorage(`Could not set up ${mtLauncher.storageMode} storage: ${message}`);
+}
+
+// Called by the wasm module when reading or writing the volume failed while
+// running. The volume no longer matches what the module holds in memory, so
+// the module is stopped on the spot: whatever it would write next could only
+// make things worse, and reloading rolls the volume back to its last commit.
+// The page's console is hidden by then, so this has to interrupt the player.
+function emloop_storage_error(message) {
+    // Every pthread, at once. The thread that hit the error is already parked
+    // and nothing is committed any more; this stops the rest of the game too.
+    if (typeof PThread !== 'undefined' && PThread.terminateAllThreads) {
+        PThread.terminateAllThreads();
+    }
+    if (mtLauncher && mtLauncher.volumeWorker) {
+        mtLauncher.volumeWorker.terminate();
+        mtLauncher.volumeWorker = null;
+    }
+    // Nothing is left running, so leaving the page needs no confirmation.
+    mtExited = true;
+    syncExitState();
+    consolePrint(message);
+    alert(message);
 }
 
 // Called by the wasm module while a pack is being unpacked.
@@ -1810,22 +1880,18 @@ async function opfsGetDirectory(dir, path, create) {
     return dir;
 }
 
-// Returns the OPFS root, or null if this browser/origin has no usable one.
+// Returns the OPFS root. Throws, saying why, if this browser/origin has no
+// usable one.
 async function openStorageRoot() {
     if (!opfsSupported()) {
-        return null;
+        throw new Error("this browser does not support the origin private file system");
     }
-    let root;
-    try {
-        root = await navigator.storage.getDirectory();
-        // Creating the pack database doubles as a check that this origin is
-        // actually allowed to write, and creates the directory the module
-        // mounts at /luanti before it tries to.
-        await opfsGetDirectory(root, PACK_DB_DIR, true);
-    } catch (err) {
-        consolePrint(`Could not open persistent storage: ${err}`);
-        return null;
-    }
+    const root = await navigator.storage.getDirectory();
+    // Creating the pack database doubles as a check that this origin is
+    // actually allowed to write, and creates the directory the module mounts
+    // at /luanti before it tries to. (The volume does not use it, but the
+    // storage lock file lives next to it.)
+    await opfsGetDirectory(root, PACK_DB_DIR, true);
     return root;
 }
 
@@ -1992,6 +2058,20 @@ async function readGameConf(root, name) {
 // The version of `name` recorded by a previous run, or null if it is not
 // installed. Written by emloop_install_pack once unpacking succeeded.
 async function readPackVersion(root, name) {
+    if (mtLauncher && mtLauncher.storageMode == 'volume') {
+        // The pack database lives inside the volume, which only the module
+        // can read.
+        const cap = 256;
+        const buf = _malloc(cap);
+        const pathPtr = stringToNewUTF8('/' + PACK_DB_DIR + '/' + name + '.ver');
+        try {
+            const n = Module._emloop_read_small_file(pathPtr, buf, cap);
+            return (n < 0) ? null : UTF8ToString(buf, n).trim();
+        } finally {
+            _free(pathPtr);
+            _free(buf);
+        }
+    }
     try {
         const dir = await opfsGetDirectory(root, PACK_DB_DIR, false);
         const handle = await dir.getFileHandle(name + '.ver');
@@ -2081,27 +2161,12 @@ class StorageLock {
 // other browsers do, and unpacking a game means creating thousands of them,
 // which takes minutes. Firefox forks carry the same engine and the same cost,
 // and they all say Firefox here.
-function isFirefox() {
-    return /Firefox\//.test(navigator.userAgent);
-}
-
-function getDefaultStorage() {
-    const params = new URLSearchParams(window.location.search);
-    if (!params.has("storage")) {
-        // Persistent storage is unusably slow on Firefox, so nothing is kept
-        // there unless the parameter below asks for it.
-        return isFirefox() ? 'memory' : 'auto';
-    }
-    const storage = params.get("storage");
-    if (storage != 'auto' && storage != 'memory') {
-        alert(`Invalid storage parameter: ${storage}`);
-        return 'auto';
-    }
-    return storage;
-}
-
 class LuantiLauncher {
+    // Settled once the storage chosen with setStorage() has been checked (and,
+    // for the volume, locked). Never settles if that failed.
     #storageProbe = null;
+    #storageProbeDone = null;
+    #storageProbeStarted = false;
 
     // Set by launch() and cleared again if the player cancels, so that a
     // launch waiting on another window cannot be started a second time.
@@ -2148,8 +2213,9 @@ class LuantiLauncher {
         this.packsDirIsCors = false;
         this.conf = new Map();
         this.confOverrides = new Map();
-        // 'auto' | 'memory'
-        this.storageMode = getDefaultStorage();
+        // 'memory' | 'opfs' | 'volume'. See setStorage().
+        this.storageMode = 'volume';
+        this.storageFailed = false;
         // Set once the OPFS probe finishes / once the wasm module has mounted.
         this.storageRoot = null;
         this.storageAvailable = false;
@@ -2158,13 +2224,35 @@ class LuantiLauncher {
         // The lock would go away on its own when the page is destroyed, but doing it
         // here makes it happen sooner.
         window.addEventListener('pagehide', (event) => {
+            this.#syncVolume();
             if (!event.persisted) {
+                // The device worker would otherwise keep the volume's files
+                // open until this document is destroyed, and a reloaded page
+                // that already has the lock could not open them. Terminating
+                // still lets go of them asynchronously, which volworker.js
+                // allows for by retrying.
+                if (this.volumeWorker) {
+                    this.volumeWorker.terminate();
+                    this.volumeWorker = null;
+                }
                 this.#lock.release();
             }
         });
+        // A hidden tab may be discarded without ever seeing pagehide, so the
+        // volume's pending writes are committed as soon as it is hidden.
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState == 'hidden') {
+                this.#syncVolume();
+            }
+        });
 
-        mtScheduler.addCondition("storageProbed");
-        this.#storageProbe = this.#probeStorage();
+        // The probe runs from the scheduler, on the next animation frame, so
+        // that setStorage() can still be called right after the constructor.
+        this.#storageProbe = new Promise((resolve) => { this.#storageProbeDone = resolve; });
+        mtScheduler.addCondition("storageProbed", () => {
+            this.#storageProbeStarted = true;
+            this.#probeStorage();
+        });
 
         mtScheduler.addCondition("wasmReady", loadWasm);
         mtScheduler.addCondition("fsReady", initFs, ['wasmReady', 'storageProbed']);
@@ -2175,12 +2263,68 @@ class LuantiLauncher {
         this.addPack('certs');
     }
 
+    // Chooses where /luanti lives. Must be called straight after the
+    // constructor, before the page returns to the event loop:
+    //   'volume'  persistent, every file inside one OPFS file (the default)
+    //   'opfs'    persistent, one OPFS file for every file
+    //   'memory'  nothing is kept after the page closes
+    // If persistent storage turns out to be unusable, the launcher stops and
+    // says so through onerror, rather than carrying on without it.
+    setStorage(mode) {
+        if (!(mode in STORAGE_MODES)) {
+            throw new Error(`Invalid storage mode: ${mode}`);
+        }
+        if (this.#storageProbeStarted) {
+            throw new Error("setStorage() must be called right after the launcher is created");
+        }
+        this.storageMode = mode;
+    }
+
+    // Stops everything with an error the player gets to see.
+    failStorage(message) {
+        if (this.storageFailed) {
+            return;
+        }
+        this.storageFailed = true;
+        consolePrint(message);
+        if (this.onerror) {
+            this.onerror(message);
+        } else {
+            alert(message);
+        }
+    }
+
     async #probeStorage() {
         if (this.storageMode != 'memory') {
-            this.storageRoot = await openStorageRoot();
-            this.storageAvailable = (this.storageRoot !== null);
+            try {
+                this.storageRoot = await openStorageRoot();
+            } catch (err) {
+                this.failStorage(`Could not use ${this.storageMode} storage: ${err.message || err}`);
+                return;
+            }
+            if (this.storageMode == 'volume') {
+                // Only one window can have the volume open, so the lock is
+                // taken before opening it rather than at launch.
+                while (!(await this.#lock.acquire())) {
+                    if (!(await askBusy())) {
+                        this.failStorage("Persistent storage is in use by another window. " +
+                                         "Close it and reload this page.");
+                        return;
+                    }
+                }
+            }
+            this.storageAvailable = true;
         }
+        this.#storageProbeDone();
         mtScheduler.setCondition("storageProbed");
+    }
+
+    // Commits the volume's pending writes, if there is a volume.
+    #syncVolume() {
+        if (this.storageMode == 'volume' && this.storageActive &&
+            typeof Module._volume_sync === 'function') {
+            Module._volume_sync();
+        }
     }
 
     // True once the wasm module has confirmed /luanti is backed by OPFS.
@@ -2877,6 +3021,12 @@ class LuantiLauncher {
 
     // Called when Luanti exits
     releaseStorageLock() {
+        if (this.storageMode == 'volume') {
+            // The device worker keeps the volume open until the page goes
+            // away, so another window could not use it yet anyway.
+            this.#syncVolume();
+            return;
+        }
         this.#lock.release();
     }
 
