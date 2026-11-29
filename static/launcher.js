@@ -194,14 +194,16 @@ canvas.emscripten {
   resize: none;
 }
 
-/* A server-only run has no game window, so the terminal gets the screen that
-   the canvas would otherwise have had. Sized by fitTerminal(). */
+/* The terminal covers the canvas from page load until the game draws its first
+   frame, and for the whole of a server-only run, which never draws one. Below
+   the console dock and the settings panel. Sized by fitTerminal(). */
 #terminal_container {
   position: fixed;
   top: 0;
   left: 0;
   width: 100%;
   height: 100%;
+  z-index: 5;
   box-sizing: border-box;
   padding: 4px;
   background-color: black;
@@ -237,7 +239,7 @@ const rtHTML = `
   <div class="emscripten" id="canvas_container">
   </div>
 
-  <div id="terminal_container" style="display: none">
+  <div id="terminal_container">
   </div>
 
   <div id="console_dock" style="display: none">
@@ -305,14 +307,8 @@ function activateBody() {
 
     canvasContainer = document.getElementById('canvas_container');
     canvasContainer.appendChild(mtCanvas);
+    // Shown from the start, over the canvas. See irrlicht_first_frame().
     terminalContainer = document.getElementById('terminal_container');
-
-    // Nothing is ever drawn on a server-only run, so the canvas would only sit
-    // there black. The terminal takes its place.
-    if (terminalMode) {
-        canvasContainer.style.display = 'none';
-        terminalContainer.style.display = 'block';
-    }
 
     setupResizeHandlers();
     setupEscapeHandlers();
@@ -360,7 +356,8 @@ function updateProgressBar(doneBytes, neededBytes) {
 // Singleton
 var mtLauncher = null;
 
-// Set once main() has returned. See emloop_exited().
+// Set once main() has returned. The module's runtime is shut down after that,
+// so nothing calls into it any more. See emloop_exited().
 var mtExited = false;
 
 class LaunchScheduler {
@@ -442,6 +439,8 @@ function loadWasm() {
 }
 
 function callMain() {
+    mtLauncher.prepareMain();
+    fixGeometry(true);
     const fullargs = [ './luanti', ...mtLauncher.args.toArray() ];
     const [argc, argv] = makeArgv(fullargs);
     emloop_invoke_main(argc, argv);
@@ -540,7 +539,8 @@ function volumeWorkerFailed(addr, message) {
     }
 }
 
-// Resolves to true once the wasm module reports that /luanti is backed by OPFS.
+// Resolves once the wasm module has mounted /luanti: to true if what backs it
+// is persistent, false if it is memory. Never resolves if mounting failed.
 var mtFsActiveResolve;
 const mtFsActive = new Promise((resolve) => { mtFsActiveResolve = resolve; });
 
@@ -677,14 +677,21 @@ function emloop_zip_installed(kind, name, ok) {
 }
 
 // Called when main() has returned.
+//
+// Once this returns, emscripten shuts the runtime down: every pthread is
+// terminated, the emsocket I/O thread and the volume's committer among them.
+// From then on nothing may call into the module. A call that waits on one of
+// those threads would wait forever, and with it the page. See mtExited.
 function emloop_exited(status) {
-    mtExited = true;
-    syncExitState();
+    // The last chance to commit the volume, while its threads are still there.
     if (mtLauncher) {
         mtLauncher.releaseStorageLock();
-        if (mtLauncher.onexit) {
-            mtLauncher.onexit(status);
-        }
+    }
+    mtExited = true;
+    syncExitState();
+    showTerminal();
+    if (mtLauncher && mtLauncher.onexit) {
+        mtLauncher.onexit(status);
     }
 }
 
@@ -760,10 +767,15 @@ function consoleToggle() {
 ///////////////////////////////////////////////////////////////
 // Terminal
 //
+// The page opens on a full-window terminal, which shows everything printed
+// while the module loads, unpacks its packs and starts up. The game's first
+// frame (irrlicht_first_frame) uncovers the canvas. If that never comes,
+// because something failed on the way, the terminal stays up and the reason
+// is on it.
+//
 // Hosting with --server never opens a game window: SDL is not initialized,
 // nothing is ever drawn, and the canvas would only sit there black. Such a run
-// is its console and nothing else, so the page gives the whole screen to a
-// terminal instead.
+// is its console and nothing else, so the terminal stays for the whole run.
 //
 // The terminal is a byte stream in both directions, and it is the module's
 // stdin, stdout and stderr. What is typed goes to the module exactly as
@@ -779,6 +791,10 @@ function consoleToggle() {
 
 // Set by launch() for a run with no game window.
 var terminalMode = false;
+
+// Whether the terminal is what the page is showing. True from the start, and
+// false once the game has drawn its first frame (never, in terminal mode).
+var terminalActive = true;
 
 // The xterm.js Terminal, once its script has loaded and it has been opened.
 var xTerminal = null;
@@ -804,8 +820,6 @@ function loadScript(src) {
     });
 }
 
-// xterm.js is a large download and an ordinary game never shows a terminal, so
-// it is only fetched for a run that is going to use one.
 function loadXterm() {
     const css = document.createElement('link');
     css.rel = 'stylesheet';
@@ -842,7 +856,7 @@ async function startTerminal() {
     // The module is told the size for the same reason a program is sent
     // SIGWINCH: it is what decides how to lay the screen out.
     xTerminal.onResize(({cols, rows}) => {
-        if (emloop_terminal_resize) {
+        if (emloop_terminal_resize && !mtExited) {
             emloop_terminal_resize(cols, rows);
         }
     });
@@ -858,7 +872,9 @@ async function startTerminal() {
     }
     terminalBacklog = [];
 
-    xTerminal.focus();
+    if (terminalActive) {
+        xTerminal.focus();
+    }
 }
 
 // Put `data` on the screen exactly as given: a string from the page, or a
@@ -891,16 +907,54 @@ function emloop_terminal_output(ptr, len) {
 // One line the page printed itself, rather than the module. It shares the
 // screen with what the module has written, so it takes a line of its own rather
 // than landing in the middle of a prompt.
+//
+// The terminal gets every line, even while the canvas covers it, so that it
+// holds the whole log when the page goes back to it (see showTerminal()).
 function terminalPrintLine(text) {
-    if (!terminalMode) {
+    terminalWrite((terminalAtLineStart ? '' : '\n') + text + '\n');
+}
+
+// Called by the wasm module (CIrrDeviceSDL::SwapWindow) once the game has
+// drawn its first frame. Uncovers the canvas.
+function irrlicht_first_frame() {
+    if (terminalMode || !terminalActive) {
         return;
     }
-    terminalWrite((terminalAtLineStart ? '' : '\n') + text + '\n');
+    terminalActive = false;
+    terminalContainer.style.display = 'none';
+    // The console dock is how the log is read from here on.
+    settingsConsoleToggle.style.display = '';
+    syncConsoleState();
+    fixGeometry(true);
+}
+
+// Puts the full-window terminal back over the canvas. Called once main() has
+// returned, when the canvas holds nothing but the last frame.
+function showTerminal() {
+    if (terminalActive) {
+        return;
+    }
+    terminalActive = true;
+    if (document.pointerLockElement) {
+        document.exitPointerLock();
+    }
+    // The terminal shows the same log as the dock, over the whole window.
+    if (consoleShown()) {
+        consoleDock.style.display = 'none';
+    }
+    settingsConsoleToggle.style.display = 'none';
+    settingsHide();
+    syncConsoleState();
+    terminalContainer.style.display = '';
+    fitTerminal();
+    if (xTerminal) {
+        xTerminal.focus();
+    }
 }
 
 // Hand what was typed to the module as raw bytes.
 function sendTerminalInput(data) {
-    if (!emloop_terminal_input || !data) {
+    if (!emloop_terminal_input || !data || mtExited) {
         return;
     }
     // Not stringToNewUTF8: a terminal can produce a NUL byte (Ctrl+Space), and
@@ -915,7 +969,7 @@ function sendTerminalInput(data) {
 // The terminal fills what is left of the window below the header, which is the
 // area the canvas would have had.
 function fitTerminal() {
-    if (!xTerminal) {
+    if (!xTerminal || !terminalActive) {
         return;
     }
     const headerHeight = document.getElementById('header').offsetHeight;
@@ -935,7 +989,7 @@ function syncConsoleState() {
         settingsConsoleToggle.innerText = shown ? 'Hide Console' : 'Show Console';
     }
     if (settingsButton) {
-        settingsButton.classList.toggle('over_console', shown || terminalMode);
+        settingsButton.classList.toggle('over_console', shown || terminalActive);
     }
 }
 
@@ -961,8 +1015,9 @@ function setupSettingsMenu() {
     syncExitState();
 
     // The terminal already shows everything the console dock would, on the
-    // screen the dock would have taken a slice of.
-    if (terminalMode) {
+    // screen the dock would have taken a slice of. irrlicht_first_frame()
+    // brings the toggle back.
+    if (terminalActive) {
         settingsConsoleToggle.style.display = 'none';
     }
 
@@ -1013,7 +1068,7 @@ var emsocketStarted = false;
 // The address is assigned by the proxy, is empty until the proxy answers, and
 // can change afterwards, so it is read afresh every time the menu opens.
 function readAddress() {
-    if (!emsocketStarted || !emsocket_get_address) {
+    if (!emsocketStarted || !emsocket_get_address || mtExited) {
         return '';
     }
     const buf = _malloc(ADDRESS_BUF_SIZE);
@@ -1030,7 +1085,7 @@ function readAddress() {
 // The join code that goes with the address, issued by the proxy at the same
 // time. Empty until the proxy answers.
 function readJoinCode() {
-    if (!emsocketStarted || !emsocket_get_joincode) {
+    if (!emsocketStarted || !emsocket_get_joincode || mtExited) {
         return '';
     }
     const buf = _malloc(JOINCODE_BUF_SIZE);
@@ -1303,8 +1358,12 @@ window.onerror = function(event) {
     consolePrint('Exception thrown, see JavaScript console');
 };
 
+// Before the module is ready there is nothing to tell. callMain() sizes the
+// canvas again before main() is called.
 function resizeCanvas(width, height) {
-    irrlicht_resize(width, height);
+    if (irrlicht_resize && !mtExited) {
+        irrlicht_resize(width, height);
+    }
 }
 
 function now() {
@@ -1318,9 +1377,9 @@ function fixGeometry(override) {
     if (!override && now() < fixGeometryPause) {
         return;
     }
+    fitTerminal();
     // A server-only run has no canvas to size: the terminal has the screen.
     if (terminalMode) {
-        fitTerminal();
         return;
     }
 
@@ -1328,8 +1387,12 @@ function fixGeometry(override) {
     var screenX;
     var screenY;
 
-    // Prevent other elements from getting focus
-    canvas.focus();
+    // Prevent other elements from getting focus. While the terminal covers the
+    // canvas, it is the terminal that should have it. The canvas is sized all
+    // the same, so that the first frame is drawn at the right size.
+    if (!terminalActive) {
+        canvas.focus();
+    }
 
     // The console takes its width off the left-hand canvas area.
     if (consoleShown()) {
@@ -1460,9 +1523,11 @@ function setupEscapeHandlers() {
         sendEscapeKey();
     });
 
-    // Force confirmation if the game is still running.
+    // Force confirmation if the game is still running. Not while the page is
+    // still loading: there is nothing to lose yet, and a page stuck on an
+    // error should reload without asking.
     window.addEventListener('beforeunload', (e) => {
-        if (!mtExited) {
+        if (mtScheduler.isSet("main_called") && !mtExited) {
             e.preventDefault();
         }
     });
@@ -1535,16 +1600,16 @@ function doPaste(text) {
 }
 
 function setupClipboardHandlers() {
-    // There is no Irrlicht device to paste into on a server-only run, and the
-    // terminal does its own copy and paste.
-    if (terminalMode) {
-        return;
-    }
+    // There is no Irrlicht device to paste into while the terminal is up (on a
+    // server-only run, that is the whole run), and the terminal does its own
+    // copy and paste. Checked per event, since the terminal goes away once the
+    // game draws.
 
     // Capture phase, and registered before the wasm module installs its own
     // handlers, so this runs first and can keep the keypress from SDL.
     window.addEventListener('keydown', (e) => {
         if (!e.isTrusted || !isPasteKey(e)) return;
+        if (terminalActive) return;
         if (!irrlicht_paste) return; // module isn't up yet
         if (isEditableTarget(e.target)) return;
 
@@ -1571,6 +1636,7 @@ function setupClipboardHandlers() {
 
     // Fires for Ctrl+V, and for a paste from the browser's own context menu.
     document.addEventListener('paste', (e) => {
+        if (terminalActive) return;
         if (!irrlicht_paste) return;
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
@@ -1781,35 +1847,14 @@ class LuantiArgs {
 
 // Persistent storage
 //
-// When the browser has an origin private file system (OPFS), the whole /luanti
-// tree lives there instead of in memory: worlds, minetest.conf, the cache and
-// anything installed from ContentDB survive a reload, and a data pack only has
-// to be downloaded and unpacked when its contents actually change.
-//
-// The wasm module does the mounting, because OPFS writes are only possible from
-// a worker. The page can still read it though, and doing so here means an
-// already-installed pack is never fetched in the first place.
-//
-// The OPFS tree mirrors the tree the module sees: the OPFS directory `luanti`
-// is what gets mounted at /luanti (see emsdk_wasmfs_opfs_subdir.patch), so a
-// path below is the module's own path without the leading slash.
+// With persistent storage the whole /luanti tree survives a reload: worlds,
+// minetest.conf, the cache and anything installed from ContentDB. The wasm
+// module does all of it -- mounting, unpacking packs and remembering which
+// versions are installed -- so the page never touches the origin private file
+// system itself, apart from the window lock of the 'opfs' mode (StorageLock).
 
-// Mirrors PACK_DB_DIR in mainloop.cpp.
-const PACK_DB_DIR = 'luanti/.packs';
-
-// Where Luanti keeps its worlds. The build runs in place, so path_user is the
-// Luanti root and this is the only place getAvailableWorlds() looks.
-const WORLDS_DIR = 'luanti/worlds';
-const WORLDS_PATH = '/' + WORLDS_DIR;
-
-// Where Luanti looks for games. Mirrors GAMES_DIR in mainloop.cpp.
-const GAMES_DIR = 'luanti/games';
-
-// Luanti settings file
-const CONF_FILE = 'luanti/minetest.conf';
-
-// The file the lock that keeps two windows apart is taken on. Nothing reads or
-// writes it; it exists only to be locked. See StorageLock.
+// The file the lock that keeps two windows apart is taken on, in 'opfs' mode.
+// Nothing reads or writes it; it exists only to be locked. See StorageLock.
 const LOCK_FILE = 'luanti/.lockfile';
 
 // These packs install outside /luanti (the CA certificate bundle lands in
@@ -1822,13 +1867,6 @@ const VOLATILE_PACKS = new Set(['certs']);
 // the directory the release was published in, whatever packs directory the
 // page has since picked out for games.
 const RELEASE_PACKS = new Set(['base', 'certs']);
-
-// The version recorded for a game installed from a zip, in place of the pack
-// version a downloaded game carries. No pack is ever served under this, which
-// is what says a game is the player's own rather than one of ours: there is
-// nowhere to fetch it from and no newer version of it to offer.
-// Mirrors LOCAL_PACK_VERSION in mainloop.cpp.
-const LOCAL_PACK_VERSION = 'local';
 
 // A minetest.conf key and value as the module's parser reads them: one line
 // each, and nothing that would look like the start of another entry.
@@ -1848,57 +1886,11 @@ function validPackName(name) {
     return /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name);
 }
 
-function opfsSupported() {
-    return (typeof navigator !== 'undefined' && navigator.storage &&
-            typeof navigator.storage.getDirectory === 'function' &&
-            typeof FileSystemDirectoryHandle !== 'undefined' &&
-            typeof FileSystemFileHandle !== 'undefined');
-}
-
-async function opfsListNames(dir) {
-    const names = [];
-    if (typeof dir.keys === 'function') {
-        for await (const name of dir.keys()) {
-            names.push(name);
-        }
-    } else {
-        for await (const [name] of dir) {
-            names.push(name);
-        }
-    }
-    return names;
-}
-
-// Walks `path` from `dir`, one component at a time, since OPFS only ever hands
-// out a single child at a time.
-async function opfsGetDirectory(dir, path, create) {
-    for (const part of path.split('/')) {
-        if (part) {
-            dir = await dir.getDirectoryHandle(part, { create });
-        }
-    }
-    return dir;
-}
-
-// Returns the OPFS root. Throws, saying why, if this browser/origin has no
-// usable one.
-async function openStorageRoot() {
-    if (!opfsSupported()) {
-        throw new Error("this browser does not support the origin private file system");
-    }
-    const root = await navigator.storage.getDirectory();
-    // Creating the pack database doubles as a check that this origin is
-    // actually allowed to write, and creates the directory the module mounts
-    // at /luanti before it tries to. (The volume does not use it, but the
-    // storage lock file lives next to it.)
-    await opfsGetDirectory(root, PACK_DB_DIR, true);
-    return root;
-}
-
 // What a pack URL says about the contents it serves. Pack paths carry the
 // release id and are served immutable, so the path identifies the contents.
 // The origin is left out, so that a pack stays installed when the same release
-// is later fetched from a different mirror.
+// is later fetched from a different mirror. The module compares this against
+// what it recorded, and skips unpacking a pack it already has.
 function packVersion(packUrl) {
     try {
         return new URL(packUrl, window.location.href).pathname;
@@ -1907,183 +1899,11 @@ function packVersion(packUrl) {
     }
 }
 
-// The packs recorded as installed, as [{name, version}] sorted by name, or
-// null if the pack database cannot be read.
-async function readInstalledPacks(root) {
-    let entries;
-    try {
-        const dir = await opfsGetDirectory(root, PACK_DB_DIR, false);
-        entries = await opfsListNames(dir);
-    } catch (err) {
-        return null;
-    }
-    const packs = [];
-    for (const entry of entries) {
-        // Only `.ver` is written once an install has fully succeeded.
-        if (!entry.endsWith('.ver')) {
-            continue;
-        }
-        const name = entry.slice(0, -'.ver'.length);
-        if (!validPackName(name)) {
-            continue;
-        }
-        const version = await readPackVersion(root, name);
-        if (version !== null) {
-            packs.push({name: name, version: version});
-        }
-    }
-    packs.sort((a, b) => (a.name < b.name) ? -1 : ((a.name > b.name) ? 1 : 0));
-    return packs;
-}
-
-// The worlds saved in `root`, as [{dir, path, name, gameid, mtime}] sorted by
-// name.
-//
-// A world is a directory under worlds/ holding a world.mt, which says what game
-// it belongs to and, if the player renamed it, what to call it. Worlds without
-// one are old enough that Luanti has to guess at the game, and are left out.
-// Mirrors getAvailableWorlds() in subgames.cpp.
-async function readWorlds(root) {
-    let dir, names;
-    try {
-        dir = await opfsGetDirectory(root, WORLDS_DIR, false);
-        names = await opfsListNames(dir);
-    } catch (err) {
-        return [];
-    }
-    const worlds = [];
-    for (const name of names) {
-        let worldDir, conf;
-        try {
-            worldDir = await dir.getDirectoryHandle(name, { create: false });
-            const handle = await worldDir.getFileHandle('world.mt');
-            conf = parseConf(await (await handle.getFile()).text());
-        } catch (err) {
-            // A file, or a directory that is not a world.
-            continue;
-        }
-        const gameid = conf.get('gameid');
-        if (!gameid) {
-            continue;
-        }
-        worlds.push({
-            dir: name,
-            path: WORLDS_PATH + '/' + name,
-            name: conf.get('world_name') || name,
-            gameid: gameid,
-            mtime: await newestFileTime(worldDir),
-        });
-    }
-    worlds.sort((a, b) => (a.name < b.name) ? -1 : ((a.name > b.name) ? 1 : 0));
-    return worlds;
-}
-
-// When anything directly inside `dir` was last written, in milliseconds since
-// the epoch, or 0 if that cannot be told. A world's map and player databases
-// are only written while it is being served, so for a world directory this is
-// near enough to when it was last played.
-async function newestFileTime(dir) {
-    let newest = 0;
-    let names;
-    try {
-        names = await opfsListNames(dir);
-    } catch (err) {
-        return 0;
-    }
-    for (const name of names) {
-        try {
-            const file = await (await dir.getFileHandle(name)).getFile();
-            if (file.lastModified > newest) {
-                newest = file.lastModified;
-            }
-        } catch (err) {
-            // A subdirectory rather than a file. Nothing to read a time from.
-        }
-    }
-    return newest;
-}
-
-// The `key = value` pairs in a Luanti config file, as a Map. Comments and the
-// group syntax the settings menu writes are skipped over rather than parsed:
-// nothing this reads for is ever written as a group.
-function parseConf(text) {
-    const conf = new Map();
-    const lines = text.split('\n');
-    for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        const eq = line.indexOf('=');
-        if (line === '' || line[0] === '#' || eq < 0) {
-            continue;
-        }
-        const key = line.slice(0, eq).trim();
-        const value = line.slice(eq + 1).trim();
-        if (value === '"""') {
-            // A multi-line value. Its lines are not keys, so skip past them.
-            while (++i < lines.length && lines[i].trim() !== '"""') {
-            }
-            continue;
-        }
-        conf.set(key, value);
-    }
-    return conf;
-}
-
-// Read the contents of file at `path` (relative to directory handle `root`)
-async function opfsReadFile(root, path) {
-    const cut = path.lastIndexOf('/');
-    try {
-        const dir = await opfsGetDirectory(root, path.slice(0, cut), false);
-        const handle = await dir.getFileHandle(path.slice(cut + 1));
-        return await (await handle.getFile()).text();
-    } catch (err) {
-        return null;
-    }
-}
-
-// The settings a previous run left in minetest.conf, as a Map, or null if
-// there is no readable file. Luanti rewrites this file as the player changes
-// settings in-game, so it is where an in-game choice can be read back.
-async function readSavedConf(root) {
-    const text = await opfsReadFile(root, CONF_FILE);
-    return (text === null) ? null : parseConf(text);
-}
-
-// What the game `name` says about itself in its game.conf, as a Map, or null
-// if persistent storage holds no such game.
-async function readGameConf(root, name) {
-    const text = await opfsReadFile(root, GAMES_DIR + '/' + name + '/game.conf');
-    return (text === null) ? null : parseConf(text);
-}
-
-// The version of `name` recorded by a previous run, or null if it is not
-// installed. Written by emloop_install_pack once unpacking succeeded.
-async function readPackVersion(root, name) {
-    if (mtLauncher && mtLauncher.storageMode == 'volume') {
-        // The pack database lives inside the volume, which only the module
-        // can read.
-        const cap = 256;
-        const buf = _malloc(cap);
-        const pathPtr = stringToNewUTF8('/' + PACK_DB_DIR + '/' + name + '.ver');
-        try {
-            const n = Module._emloop_read_small_file(pathPtr, buf, cap);
-            return (n < 0) ? null : UTF8ToString(buf, n).trim();
-        } finally {
-            _free(pathPtr);
-            _free(buf);
-        }
-    }
-    try {
-        const dir = await opfsGetDirectory(root, PACK_DB_DIR, false);
-        const handle = await dir.getFileHandle(name + '.ver');
-        return (await (await handle.getFile()).text()).trim();
-    } catch (err) {
-        return null;
-    }
-}
-
-// Only one browser window at a time can run Luanti from persistent storage,
-// or else corruption may occur. So when persistent storage is enabled, this
-// lock is held while the game is running.
+// In 'opfs' mode, only one browser window at a time can run Luanti from
+// persistent storage, or else corruption may occur. So this lock is held for
+// as long as the window is using it. ('volume' mode needs none: the volume's
+// device worker holds exclusive handles on the volume's files. 'memory' mode
+// shares nothing.)
 class StorageLock {
     #worker = null;
     #held = false;
@@ -2162,24 +1982,20 @@ class StorageLock {
 // which takes minutes. Firefox forks carry the same engine and the same cost,
 // and they all say Firefox here.
 class LuantiLauncher {
-    // Settled once the storage chosen with setStorage() has been checked (and,
-    // for the volume, locked). Never settles if that failed.
-    #storageProbe = null;
-    #storageProbeDone = null;
+    // Set once the storage probe has started, after which the storage mode
+    // can no longer be changed.
     #storageProbeStarted = false;
 
-    // Set by launch() and cleared again if the player cancels, so that a
-    // launch waiting on another window cannot be started a second time.
-    #launching = false;
-
-    // Held for as long as this window is the one running the game.
+    // In 'opfs' mode, held for as long as this window is the one running the
+    // game. Unused in the other modes.
     #lock = new StorageLock();
 
-    // Games installed from a ZIP the player dropped on the page. Persistent
-    // storage remembers these by the version recorded for the pack; this is
-    // what carries one through a visit that is not storing anything.
+    // Games installed from a ZIP the player dropped on the page during this
+    // visit. There is nothing to fetch for these.
     #localPacks = new Set();
 
+    // Takes over the page: the body is replaced with the full-window terminal,
+    // with the canvas under it, and the wasm module starts loading.
     constructor() {
         if (mtLauncher !== null) {
             throw new Error("There can be only one launcher");
@@ -2191,9 +2007,6 @@ class LuantiLauncher {
         this.onerror = null; // function(message)
         this.onprint = null; // function(text)
         this.onexit = null; // function(status) when main() returns
-        // Called when the player cancels a launch that was blocked by
-        // another window. Defaults to reloading the page.
-        this.oncancel = null;
         this.addedPacks = new Set();
         // pack name -> a promise settled once the module has unpacked it.
         this.packInstalls = new Map();
@@ -2216,9 +2029,7 @@ class LuantiLauncher {
         // 'memory' | 'opfs' | 'volume'. See setStorage().
         this.storageMode = 'volume';
         this.storageFailed = false;
-        // Set once the OPFS probe finishes / once the wasm module has mounted.
-        this.storageRoot = null;
-        this.storageAvailable = false;
+        // Set once the wasm module has mounted persistent storage at /luanti.
         this.storageActive = false;
 
         // The lock would go away on its own when the page is destroyed, but doing it
@@ -2228,9 +2039,8 @@ class LuantiLauncher {
             if (!event.persisted) {
                 // The device worker would otherwise keep the volume's files
                 // open until this document is destroyed, and a reloaded page
-                // that already has the lock could not open them. Terminating
-                // still lets go of them asynchronously, which volworker.js
-                // allows for by retrying.
+                // could not open them. Terminating still lets go of them
+                // asynchronously, which volworker.js allows for by retrying.
                 if (this.volumeWorker) {
                     this.volumeWorker.terminate();
                     this.volumeWorker = null;
@@ -2246,9 +2056,13 @@ class LuantiLauncher {
             }
         });
 
+        activateBody();
+        startTerminal().catch((err) => {
+            consolePrint(`Could not start the terminal: ${err.message}`);
+        });
+
         // The probe runs from the scheduler, on the next animation frame, so
         // that setStorage() can still be called right after the constructor.
-        this.#storageProbe = new Promise((resolve) => { this.#storageProbeDone = resolve; });
         mtScheduler.addCondition("storageProbed", () => {
             this.#storageProbeStarted = true;
             this.#probeStorage();
@@ -2280,7 +2094,8 @@ class LuantiLauncher {
         this.storageMode = mode;
     }
 
-    // Stops everything with an error the player gets to see.
+    // Stops everything with an error the player gets to see. Called before
+    // the probe has run, it keeps the storage from ever being set up.
     failStorage(message) {
         if (this.storageFailed) {
             return;
@@ -2294,112 +2109,44 @@ class LuantiLauncher {
         }
     }
 
+    // Everything that has to happen before the module is asked to mount
+    // /luanti. Only 'opfs' mode has anything to do: take the window lock.
     async #probeStorage() {
-        if (this.storageMode != 'memory') {
-            try {
-                this.storageRoot = await openStorageRoot();
-            } catch (err) {
-                this.failStorage(`Could not use ${this.storageMode} storage: ${err.message || err}`);
-                return;
-            }
-            if (this.storageMode == 'volume') {
-                // Only one window can have the volume open, so the lock is
-                // taken before opening it rather than at launch.
-                while (!(await this.#lock.acquire())) {
-                    if (!(await askBusy())) {
-                        this.failStorage("Persistent storage is in use by another window. " +
-                                         "Close it and reload this page.");
-                        return;
-                    }
+        if (this.storageFailed) {
+            return;
+        }
+        if (this.storageMode == 'opfs') {
+            while (!(await this.#lock.acquire())) {
+                if (!(await askBusy())) {
+                    this.failStorage("Persistent storage is in use by another window. " +
+                                     "Close it and reload this page.");
+                    return;
                 }
             }
-            this.storageAvailable = true;
         }
-        this.#storageProbeDone();
         mtScheduler.setCondition("storageProbed");
     }
 
-    // Commits the volume's pending writes, if there is a volume.
+    // Commits the volume's pending writes, if there is a volume. Not after
+    // exit: emloop_exited() made the last commit, and the module's threads are
+    // gone, one of them possibly still holding the volume's lock.
     #syncVolume() {
-        if (this.storageMode == 'volume' && this.storageActive &&
+        if (this.storageMode == 'volume' && this.storageActive && !mtExited &&
             typeof Module._volume_sync === 'function') {
             Module._volume_sync();
         }
     }
 
-    // True once the wasm module has confirmed /luanti is backed by OPFS.
+    // True once the wasm module has confirmed /luanti is persistent.
     // Only meaningful after 'onready'.
     isPersistent() {
         return this.storageActive;
     }
 
-    // True once launch() has been called and not cancelled. Nothing can be
-    // installed or removed after that: the module is running Luanti, or is
-    // about to be once another window lets go of it.
+    // True once launch() has been called. Nothing can be installed or removed
+    // after that: the module is running Luanti, or is about to be.
     isLaunched() {
-        return this.#launching || mtScheduler.isSet("launch_called");
-    }
-
-    // The packs left in persistent storage by this or an earlier visit, as
-    // [{name, version}] sorted by name. Empty without persistent storage,
-    // since nothing outlives the page then.
-    //
-    // This waits for the module to mount /luanti, so it resolves no earlier
-    // than 'onready'.
-    async listInstalledPacks() {
-        await this.#storageProbe;
-        if (!this.storageAvailable || !(await mtFsActive)) {
-            return [];
-        }
-        return (await readInstalledPacks(this.storageRoot)) || [];
-    }
-
-    // The worlds saved in persistent storage, as [{dir, path, name, gameid}]
-    // sorted by name. Empty without persistent storage, since a world made
-    // then only lives as long as the page does.
-    //
-    // Like listInstalledPacks(), this resolves no earlier than 'onready'.
-    async listWorlds() {
-        await this.#storageProbe;
-        if (!this.storageAvailable || !(await mtFsActive)) {
-            return [];
-        }
-        return await readWorlds(this.storageRoot);
-    }
-
-    // The language saved in minetest.conf, or null if there is none to read:
-    // no persistent storage, no file yet, or a code this build does not have.
-    //
-    // Unlike listWorlds() this does not wait for the module to mount /luanti,
-    // so that the page can fill in its language selector without waiting for
-    // the wasm module to load. The file is whatever the last run left behind
-    // either way, since mounting does not write it.
-    async savedLang() {
-        await this.#storageProbe;
-        if (!this.storageAvailable) {
-            return null;
-        }
-        const conf = await readSavedConf(this.storageRoot);
-        const lang = conf ? conf.get('language') : null;
-        // Luanti writes an empty value for "whatever the system says", which
-        // is not something the selector can show.
-        return (lang && SUPPORTED_LANGUAGES_MAP.has(lang)) ? lang : null;
-    }
-
-    // What a language selector on the page should start on: the language the
-    // player last played in, so that a change made in-game is carried over,
-    // and otherwise the default for this visit.
-    //
-    // A ?lang= parameter asks for a language for this visit specifically, so
-    // it wins over what was saved.
-    async initialLang() {
-        if (!new URLSearchParams(window.location.search).has("lang")) {
-            const saved = await this.savedLang();
-            if (saved !== null) {
-                return saved;
-            }
-        }
-        return getDefaultLanguage();
+        return mtScheduler.isSet("launch_called");
     }
 
     // The version the current packs directory would install for `name`. A pack
@@ -2428,9 +2175,8 @@ class LuantiLauncher {
         if (!validPackName(name)) {
             throw new Error(`Invalid pack name: ${name}`);
         }
-        await this.#storageProbe;
         // Waiting on the mount also waits for the module to be callable.
-        if (!this.storageAvailable || !(await mtFsActive)) {
+        if (!(await mtFsActive)) {
             throw new Error("There is no persistent storage to remove from");
         }
         const removal = this.#packRemoval(name);
@@ -2458,8 +2204,7 @@ class LuantiLauncher {
     // whole tree from the page would mean a round trip to the OPFS worker for
     // every single file, and the page would be sitting still throughout.
     async diskUsage(kind, name) {
-        await this.#storageProbe;
-        if (!this.storageAvailable || !(await mtFsActive)) {
+        if (!(await mtFsActive)) {
             return null;
         }
         // After launch the module is running the game and no longer answering.
@@ -2502,8 +2247,7 @@ class LuantiLauncher {
         if (mtScheduler.isSet("launch_called")) {
             throw new Error("Cannot delete worlds after launch");
         }
-        await this.#storageProbe;
-        if (!this.storageAvailable || !(await mtFsActive)) {
+        if (!(await mtFsActive)) {
             throw new Error("There is no persistent storage to delete from");
         }
         if (this.worldDeletions.has(dir)) {
@@ -2540,8 +2284,7 @@ class LuantiLauncher {
         if (mtScheduler.isSet("launch_called")) {
             throw new Error("Cannot pack worlds after launch");
         }
-        await this.#storageProbe;
-        if (!this.storageAvailable || !(await mtFsActive)) {
+        if (!(await mtFsActive)) {
             throw new Error("There is no persistent storage to read from");
         }
         if (this.worldZips.has(dir)) {
@@ -2570,42 +2313,6 @@ class LuantiLauncher {
         }
     }
 
-    // What persistent storage holds for the game `name`, as {name, title}, or
-    // null if there is no such game. A game the player installed from a zip of
-    // their own has no catalog entry to be named from, so this is where the
-    // page finds a name for it.
-    async gameInfo(name) {
-        await this.#storageProbe;
-        if (!this.storageAvailable || !(await mtFsActive)) {
-            return null;
-        }
-        const conf = await readGameConf(this.storageRoot, name);
-        if (!conf) {
-            return null;
-        }
-        // "name" is what game.conf called the title before it was renamed, and
-        // games old enough to still use it are the ones least likely to be in
-        // the catalog.
-        return {name: name, title: conf.get('title') || conf.get('name') || name};
-    }
-
-    // Whether persistent storage already holds a world directory called `dir`,
-    // whether or not what is in it is a world Luanti would list. Installing
-    // over one replaces everything in it, so what matters is that the
-    // directory is taken, not that it holds a world worth keeping.
-    async worldExists(dir) {
-        await this.#storageProbe;
-        if (!this.storageAvailable || !(await mtFsActive)) {
-            return false;
-        }
-        try {
-            await opfsGetDirectory(this.storageRoot, WORLDS_DIR + '/' + dir, false);
-            return true;
-        } catch (err) {
-            return false;
-        }
-    }
-
     // Install a world or a game from a zip archive, replacing whatever is
     // installed under the same name: the old directory is deleted first, so
     // that files the old one had and the new one does not are not left behind
@@ -2618,9 +2325,9 @@ class LuantiLauncher {
     // which the progress reported along the way counts off. `data` is the
     // archive, as an ArrayBuffer or a typed array.
     //
-    // A game is recorded as installed under LOCAL_PACK_VERSION, so that it is
-    // listed, measured and uninstalled like a downloaded one, and never looked
-    // for on the server.
+    // The module records a game as installed under its LOCAL_PACK_VERSION, so
+    // that it is measured and uninstalled like a downloaded one. For the rest
+    // of this visit it is never looked for on the server.
     //
     // The module does the unpacking, for the same reason it does a pack's:
     // /luanti is mounted there, and unpacking from here would mean a round trip
@@ -2638,7 +2345,6 @@ class LuantiLauncher {
         if (kind == 'game' && !validPackName(name)) {
             throw new Error(`Invalid game name: ${name}`);
         }
-        await this.#storageProbe;
         // Waiting on the mount also waits for the module to be callable. This
         // works without persistent storage, where the install lasts as long as
         // the page does and no longer.
@@ -2745,12 +2451,18 @@ class LuantiLauncher {
         return lines.join('');
     }
 
-    // Sets language in minetest.conf
-    setLang(lang) {
+    // Sets language in minetest.conf. Unless `override` is set, this is only a
+    // default: a language minetest.conf already has, such as one the player
+    // picked in-game, is left alone.
+    setLang(lang, override = false) {
         if (!SUPPORTED_LANGUAGES_MAP.has(lang)) {
             alert(`Invalid code in setLang: ${lang}`);
         }
-        this.overrideConf("language", lang);
+        if (override) {
+            this.overrideConf("language", lang);
+        } else {
+            this.setConf("language", lang);
+        }
     }
 
     // Returns pack status:
@@ -2786,7 +2498,7 @@ class LuantiLauncher {
     }
 
     // Internal. Called once `name` has been unpacked, or once it turned out
-    // that persistent storage already holds it.
+    // that persistent storage already holds it or that it came from a zip.
     notePackInstalled(name) {
         this.#packInstall(name).resolve();
     }
@@ -2811,8 +2523,9 @@ class LuantiLauncher {
         }
     }
 
-    // Download `name` and unpack it into /luanti. With persistent storage a
-    // pack that is already there is left alone and not downloaded again.
+    // Download `name` and unpack it into /luanti. With persistent storage the
+    // module leaves a pack it already has under the same version alone, and
+    // does not unpack it again.
     //
     // Resolves once the pack is installed and ready to be used, and rejects if
     // it could not be downloaded.
@@ -2833,8 +2546,8 @@ class LuantiLauncher {
         const packUrl = this.#packsDirFor(name) + '/' + name + '.pack';
         // A release pack is served from the page's own origin.
         const isCors = this.packsDirIsCors && !RELEASE_PACKS.has(name);
-        // A pack recorded under this version in persistent storage is
-        // already unpacked, and is left alone.
+        // A pack the module recorded under this version in persistent storage
+        // is already unpacked, and is left alone.
         const version = VOLATILE_PACKS.has(name) ? '' : this.availablePackVersion(name);
 
         let chunks = [];
@@ -2888,29 +2601,6 @@ class LuantiLauncher {
             mtScheduler.setCondition(fetchedCond);
             return installDone;
         }
-        if (version) {
-            await this.#storageProbe;
-            // Only trust what the probe found once the module has confirmed
-            // that it really did mount OPFS at /luanti.
-            const installed = (this.storageAvailable && await mtFsActive)
-                ? await readPackVersion(this.storageRoot, name) : null;
-            // What a previous visit installed from a zip, which is remembered
-            // the same way but has no version to compare against.
-            if (installed === LOCAL_PACK_VERSION) {
-                consolePrint(`Pack ${name} was installed from a zip`);
-                this.#localPacks.add(name);
-                alreadyInstalled = true;
-                mtScheduler.setCondition(fetchedCond);
-                return installDone;
-            }
-            if (installed !== null && installed === version) {
-                consolePrint(`Pack ${name} is already installed`);
-                alreadyInstalled = true;
-                mtScheduler.setCondition(fetchedCond);
-                return installDone;
-            }
-        }
-
         let resp;
         try {
             resp = await fetch(packUrl, isCors ? { credentials: 'omit' } : {});
@@ -2956,67 +2646,28 @@ class LuantiLauncher {
         return installDone;
     }
 
-    // Initiate launch of luanti.exe <args>
-    //
-    // The launch may be delayed if there's another window holding the
-    // persistent storage lock. If that happens, a panel will appear prompting
-    // the user to close the other window, then click retry. The user may also
-    // choose to cancel.
+    // Start luanti.exe <args>. May be called straight after the constructor:
+    // main() is called once the module is ready and every pack is installed.
     launch(args) {
-        if (!this.isReady()) {
-            throw new Error("launch called before onready");
-        }
         if (!(args instanceof LuantiArgs)) {
             throw new Error("launch called without LuantiArgs");
         }
         if (this.isLaunched()) {
             throw new Error("launch called twice");
         }
-        this.#launching = true;
         this.args = args;
+        // A server has no game window, so the terminal stays up for the
+        // whole run, and the canvas is never shown.
+        terminalMode = this.args.server;
+        if (terminalMode) {
+            canvasContainer.style.display = 'none';
+        }
         // Start asynchronously loading the packs.
         if (this.args.gameid) {
             this.addPack(this.args.gameid);
         }
         this.addPacks(this.args.packs);
-        // Final lock check
-        this.#launchWhenFree().catch((err) => {
-            if (this.onerror) {
-                this.onerror(`${err}`);
-            } else {
-                console.error(err);
-            }
-        });
-    }
-
-    // Waits for any other window to let go of the storage lock, takes it, and
-    // then starts the game. See launch().
-    async #launchWhenFree() {
-        while (!(await this.#takeStorageLock())) {
-            if (!(await askBusy())) {
-                // The lock was never taken, so there is nothing to give
-                // back: the page is as it was and launching again is allowed.
-                this.#launching = false;
-                this.args = null;
-                if (this.oncancel) {
-                    this.oncancel();
-                } else {
-                    window.location.reload();
-                }
-                return;
-            }
-        }
-        this.#startGame();
-    }
-
-    // Takes the exclusive lock. Returns true on success, false on failure.
-    // If persistent storage is off, this always returns true.
-    async #takeStorageLock() {
-        await this.#storageProbe;
-        if (!this.storageAvailable || !(await mtFsActive)) {
-            return true;
-        }
-        return await this.#lock.acquire();
+        mtScheduler.setCondition("launch_called");
     }
 
     // Called when Luanti exits
@@ -3030,28 +2681,16 @@ class LuantiLauncher {
         this.#lock.release();
     }
 
-    // Launches Luanti for real. Only called once the lock is held.
-    #startGame() {
+    // Internal. Called by callMain(), once the module is ready and every pack
+    // is installed, just before main() is. Work posted to the module runs in
+    // order, so the settings are merged into minetest.conf after the packs
+    // have been unpacked.
+    prepareMain() {
         if (this.storageActive) {
             // Without this the saved worlds are only kept on a best-effort
-            // basis and the browser may evict them. This runs just after the
-            // click that called launch(). Some browsers may show a prompt here.
+            // basis and the browser may evict them. Some browsers may show a
+            // prompt here.
             this.requestPersistence();
-        }
-        // A server has no game window, so the page shows a terminal where the
-        // canvas would have been. activateBody() reads this.
-        terminalMode = this.args.server;
-        if (terminalMode) {
-            // What the page has printed up to here. From this point on the
-            // module prints to the terminal itself.
-            terminalWrite(consoleText.join(''));
-        }
-        activateBody();
-        fixGeometry();
-        if (terminalMode) {
-            startTerminal().catch((err) => {
-                consolePrint(`Could not start the terminal: ${err.message}`);
-            });
         }
         if (this.conf.size > 0 || this.confOverrides.size > 0) {
             const defaults = this.#renderConf(this.conf);
@@ -3071,7 +2710,6 @@ class LuantiLauncher {
         const proxyBuf = stringToNewUTF8(this.proxyUrl);
         emsocket_set_proxy(proxyBuf);
         _free(proxyBuf);
-        mtScheduler.setCondition("launch_called");
     }
 }
 
