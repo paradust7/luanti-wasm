@@ -1764,6 +1764,109 @@ function askBusy() {
     });
 }
 
+// The panel shown once Luanti has exited, offering to start it again. It
+// floats in the middle of the terminal without dimming it, so the end of the
+// log (often the reason it exited) stays readable around it.
+const restartCSS = `
+#luanti_restart_panel {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  /* Above the terminal, the console dock and the settings panel */
+  z-index: 1000;
+  box-sizing: border-box;
+  width: 360px;
+  max-width: calc(100% - 32px);
+  padding: 28px 28px 28px 28px;
+  border: 1px solid #5a6064;
+  border-radius: 8px;
+  background-color: #2b2f31;
+  color: #e8e8e8;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
+  font-family: arial, sans-serif;
+  text-align: center;
+}
+
+#luanti_restart_panel h2 {
+  margin: 0 0 20px 0;
+  font-size: 20px;
+  font-weight: bold;
+}
+
+#luanti_restart_button {
+  min-width: 200px;
+  padding: 14px 24px;
+  font-size: 18px;
+  font-weight: bold;
+  border: 0;
+  border-radius: 6px;
+  background-color: #3d7ab5;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+#luanti_restart_button:hover {
+  background-color: #4a8bc8;
+}
+
+#luanti_restart_close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: transparent;
+  color: #b0b0b0;
+  font-size: 22px;
+  line-height: 30px;
+  cursor: pointer;
+}
+
+#luanti_restart_close:hover {
+  background-color: #4a4f52;
+  color: #ffffff;
+}
+`;
+
+const restartHTML = `
+  <button id="luanti_restart_close" type="button" title="Close"
+          aria-label="Close">&times;</button>
+  <h2 id="luanti_restart_title">Luanti has exited</h2>
+  <button id="luanti_restart_button" type="button">Restart Luanti</button>
+`;
+
+// Puts up the restart panel. Restarting reloads the page; the close button
+// just takes the panel away, leaving the terminal as it was.
+function showRestartPanel() {
+    if (document.getElementById('luanti_restart_panel')) {
+        return;
+    }
+    if (!document.getElementById('luanti_restart_style')) {
+        const style = document.createElement('style');
+        style.id = 'luanti_restart_style';
+        style.innerText = restartCSS;
+        document.head.appendChild(style);
+    }
+    const panel = document.createElement('div');
+    panel.id = 'luanti_restart_panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-labelledby', 'luanti_restart_title');
+    panel.innerHTML = restartHTML;
+    document.body.appendChild(panel);
+
+    document.getElementById('luanti_restart_close')
+        .addEventListener('click', () => panel.remove());
+    const restartButton = document.getElementById('luanti_restart_button');
+    restartButton.addEventListener('click', () => window.location.reload());
+    restartButton.focus();
+}
+
 class LuantiArgs {
     constructor() {
         this.go = false;
