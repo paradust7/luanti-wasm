@@ -486,7 +486,7 @@ function emloop_ready() {
     irrlicht_set_clipboard = Module.cwrap("irrlicht_set_clipboard", null, ["number"]);
     irrlicht_paste = Module.cwrap("irrlicht_paste", null, []);
     emsocket_init = Module.cwrap("emsocket_init", null, []);
-    emsocket_set_proxy = Module.cwrap("emsocket_set_proxy", null, ["number"]);
+    emsocket_set_proxy = Module.cwrap("emsocket_set_proxy", null, ["number", "number"]);
     emsocket_get_address = Module.cwrap("emsocket_get_address", "number", ["number", "number"]);
     emsocket_get_joincode = Module.cwrap("emsocket_get_joincode", "number", ["number", "number"]);
     mtScheduler.setCondition("wasmReady");
@@ -2022,6 +2022,7 @@ class LuantiLauncher {
         // from a zip.
         this.zipInstalls = new Map();
         this.proxyUrl = "wss://luanti.dustlabs.io:7777/";
+        this.proxyWtUrl = "https://luanti.dustlabs.io:7770/";
         this.packsDir = DEFAULT_PACKS_DIR;
         this.packsDirIsCors = false;
         this.conf = new Map();
@@ -2402,8 +2403,13 @@ class LuantiLauncher {
         }
     }
 
-    setProxy(url) {
+    // url is the proxy's WebSocket URL (wss://). wtUrl is its WebTransport
+    // URL (https://), which is preferred when the browser supports it and the
+    // proxy answers over it, with the WebSocket as the fallback. Leave wtUrl
+    // out to use only the WebSocket.
+    setProxy(url, wtUrl) {
         this.proxyUrl = url;
+        this.proxyWtUrl = wtUrl || "";
     }
 
     /*
@@ -2708,8 +2714,10 @@ class LuantiLauncher {
         emsocket_init();
         emsocketStarted = true;
         const proxyBuf = stringToNewUTF8(this.proxyUrl);
-        emsocket_set_proxy(proxyBuf);
+        const proxyWtBuf = stringToNewUTF8(this.proxyWtUrl);
+        emsocket_set_proxy(proxyBuf, proxyWtBuf);
         _free(proxyBuf);
+        _free(proxyWtBuf);
     }
 }
 

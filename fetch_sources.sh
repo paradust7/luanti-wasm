@@ -21,5 +21,5 @@ getsource "https://github.com/nih-at/libzip/releases/download/v1.11.4/libzip-1.1
 getrepo zstd "https://github.com/facebook/zstd.git" f8745da6ff1ad1e7bab384bd1f9d742439278e99
 
 # These repos are part of the fork
-getrepo webshims "https://github.com/paradust7/webshims.git" 70653a91c974aa2b20df09a39f858d92e663c1a7
+getrepo webshims "https://github.com/paradust7/webshims.git" f1fdb22ed1fb3b37452de2a85059fd76f6db0eef
 getrepo luanti "https://github.com/paradust7/luanti.git" 0c0eac703cf961233813145c8745f93444cf5ef2
