@@ -44,6 +44,57 @@
           consolePrint("***********************************************");
       }
 
+      // What the packs the launcher always loads are, in words.
+      const PACK_DESCRIPTIONS = {
+          base: 'Luanti files',
+          certs: 'TLS certificates',
+      };
+
+      // Turns a launcher task name, "<action>:<subject>", into something a
+      // player can make sense of.
+      function describeTask(task) {
+          if (task == 'wasm_module') {
+              return 'Loading wasm module';
+          }
+          const sep = task.indexOf(':');
+          const action = (sep < 0) ? task : task.slice(0, sep);
+          const subject = (sep < 0) ? '' : task.slice(sep + 1);
+          const pack = PACK_DESCRIPTIONS[subject] || `pack ${subject}`;
+          switch (action) {
+              case 'download': return `Downloading ${pack}`;
+              case 'install': return `Installing ${pack}`;
+              case 'remove': return `Removing ${pack}`;
+              case 'delete': return `Deleting world ${subject}`;
+              case 'zip': return `Zipping world ${subject}`;
+              case 'wipe': return `Clearing out old ${subject}`;
+              case 'unzip': return `Unzipping ${subject}`;
+              default: return `Task ${task}`;
+          }
+      }
+
+      // The last percentage printed for each task. Progress comes in far more
+      // often than is worth printing, and sometimes repeats, so a task is only
+      // printed when it first starts, when it has moved up by at least 10%,
+      // and when it reaches 100%. Each value is printed at most once.
+      const lastPrinted = new Map();
+
+      function reportProgress(task, progress) {
+          const percent = Math.max(0, Math.min(100, Math.floor(progress * 100)));
+          const last = lastPrinted.get(task);
+          if (last !== undefined) {
+              if (last == 100 && percent < 100) {
+                  // Finished before, so this is the same task run again
+                  // (say, a world zipped a second time). Start over.
+              } else if (percent == last) {
+                  return;
+              } else if (percent < 100 && percent < last + 10) {
+                  return;
+              }
+          }
+          lastPrinted.set(task, percent);
+          consolePrint(`${describeTask(task)}: ${percent}%`);
+      }
+
       // Everything happens on the terminal the launcher puts up, until the
       // game draws its first frame.
       function startLuanti() {
@@ -51,9 +102,7 @@
           const args = LuantiArgs.fromQueryString(window.location.search);
 
           const mtl = new LuantiLauncher();
-          mtl.onprogress = (name, progress) => {
-              consolePrint(`Task ${name} : ${Math.round(progress * 100)}%`);
-          };
+          mtl.onprogress = reportProgress;
           mtl.onexit = (status) => {
               consolePrint(`Luanti exited with status ${status}. Reload to play again.`);
               showRestartPanel();
