@@ -186,6 +186,18 @@ canvas.emscripten {
   cursor: pointer;
 }
 
+#settings_unblock {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+#settings_unblock:disabled {
+  cursor: default;
+}
+
 /* When shown, the console docks to the right of the canvas.
    Its width is set by dragging #console_splitter. */
 #console_dock {
@@ -294,6 +306,7 @@ const rtHTML = `
         <div id="settings_open_label">Open to Internet:</div>
         <span id="settings_open_where" onclick="selectOpenWhere()"></span>
         <button id="settings_open_copy" onclick="copyOpenWhere()">Copy</button>
+        <button id="settings_unblock" onclick="clearBlocked()" disabled title="Let blocked players ask to join again">Clear blocked IPs</button>
       </div>
     </div>
   </div>
@@ -328,6 +341,7 @@ var settingsOpen;
 var settingsOpenInfo;
 var settingsOpenWhereEl;
 var settingsOpenCopy;
+var settingsUnblock;
 
 function activateBody() {
     const extraCSS = document.createElement("style");
@@ -369,6 +383,7 @@ function activateBody() {
     settingsOpenInfo = document.getElementById('settings_open_info');
     settingsOpenWhereEl = document.getElementById('settings_open_where');
     settingsOpenCopy = document.getElementById('settings_open_copy');
+    settingsUnblock = document.getElementById('settings_unblock');
     setupSettingsMenu();
 
     progressBar = document.getElementById('progressbar');
@@ -1039,6 +1054,9 @@ function refreshAddress() {
         if (joinCode != settingsJoinCode) {
             settingsJoinCode = joinCode;
             settingsOpenWhere = '';
+            // A new address means a new port, if any, with no requests,
+            // accepts or blocks carried over.
+            joinWatchStop();
         }
     }
     if (!settingsOpening) {
@@ -1056,6 +1074,7 @@ function syncOpenState() {
     settingsOpenInfo.style.display = open ? 'block' : 'none';
     settingsOpenWhereEl.innerText = settingsOpenWhere;
     settingsOpen.disabled = (settingsJoinCode == '' || settingsOpening);
+    settingsUnblock.disabled = !(joinWatch && joinWatch.blocked > 0);
 }
 
 // Puts the whole of an element's text in the document selection, so it can be
@@ -1163,6 +1182,8 @@ function openToInternet() {
             // the port would have gone with the old one.
             if (joinCode == settingsJoinCode) {
                 settingsOpenWhere = where;
+                // From here on, nobody gets in without the host's say.
+                joinWatchStart(joinCode);
             }
         }
         syncOpenState();
@@ -1217,6 +1238,393 @@ function requestOpen(proxyUrl, joinCode) {
             settle(null, new Error("The proxy refused."));
         };
     });
+}
+
+// Once the game is open to the internet, nobody gets in until the host says
+// so. The proxy holds back anyone new and raises a join request instead, with
+// the name they gave and a rough idea of where they are. The page polls for
+// those over one long-lived WebSocket and asks the host about each in turn.
+
+// How often to ask the proxy for join requests.
+const JOIN_POLL_MS = 1000;
+
+// How long a poll may go unanswered before the connection is given up on.
+const JOIN_ANSWER_TIMEOUT_MS = 10000;
+
+// Reconnect backoff. It starts at the minimum, doubles with every failure,
+// and goes back to the minimum once the proxy answers a poll.
+const JOIN_RECONNECT_MIN_MS = 1000;
+const JOIN_RECONNECT_MAX_MS = 30000;
+
+// How long the buttons of a join request stay disabled after it appears, so
+// that a click or keypress meant for the game, or for the request before it,
+// cannot answer it by accident.
+const JOIN_ARM_MS = 1000;
+
+// What the proxy lets through in a join request. It already checks these;
+// anything else is dropped rather than shown.
+const JOIN_NAME_RE = /^[A-Za-z0-9_-]{1,20}$/;
+const JOIN_MASKED_RE = /^[0-9a-f.:*]{1,32}$/;
+
+// The JoinWatcher for the game that is open now, or null.
+var joinWatch = null;
+
+function joinWatchStart(joinCode) {
+    if (joinWatch && joinWatch.joinCode == joinCode) {
+        return;
+    }
+    joinWatchStop();
+    joinWatch = new JoinWatcher(mtLauncher.proxyUrl, joinCode);
+}
+
+function joinWatchStop() {
+    if (joinWatch) {
+        joinWatch.stop();
+        joinWatch = null;
+    }
+    closeJoinPopup();
+}
+
+function clearBlocked() {
+    if (joinWatch) {
+        joinWatch.unblock();
+    }
+}
+
+class JoinWatcher {
+    constructor(proxyUrl, joinCode) {
+        this.proxyUrl = proxyUrl;
+        this.joinCode = joinCode;
+        this.ws = null;
+        this.stopped = false;
+        this.pollTimer = 0;
+        this.answerTimer = 0;
+        // At most one reconnect is ever waiting.
+        this.reconnectTimer = 0;
+        this.backoff = JOIN_RECONNECT_MIN_MS;
+        // How many places the host has blocked, per the proxy.
+        this.blocked = 0;
+        // Waiting requests, oldest first, as {id, name, masked}.
+        this.requests = [];
+        // Requests answered here that a poll may still report, because it
+        // was answered before the proxy heard the answer.
+        this.decided = new Set();
+        this.connect();
+    }
+
+    connect() {
+        if (this.stopped || this.ws) {
+            return;
+        }
+        let ws;
+        try {
+            ws = new WebSocket(this.proxyUrl);
+        } catch (err) {
+            this.scheduleReconnect();
+            return;
+        }
+        this.ws = ws;
+        ws.onopen = () => { this.poll(); };
+        ws.onmessage = (e) => { this.onMessage(e); };
+        ws.onerror = ws.onclose = () => { this.lost(ws); };
+    }
+
+    // The connection failed or went quiet. Drops it and tries again later.
+    lost(ws) {
+        if (ws !== this.ws) {
+            return;
+        }
+        ws.onopen = ws.onerror = ws.onclose = ws.onmessage = null;
+        ws.close();
+        this.ws = null;
+        clearTimeout(this.pollTimer);
+        this.pollTimer = 0;
+        clearTimeout(this.answerTimer);
+        this.answerTimer = 0;
+        // An answer sent just before the connection went may never have
+        // arrived. If so, the request comes back and is asked about again.
+        this.decided.clear();
+        this.scheduleReconnect();
+    }
+
+    scheduleReconnect() {
+        if (this.stopped || this.reconnectTimer) {
+            return;
+        }
+        const delay = this.backoff;
+        this.backoff = Math.min(this.backoff * 2, JOIN_RECONNECT_MAX_MS);
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = 0;
+            this.connect();
+        }, delay);
+    }
+
+    send(command) {
+        if (!this.ws || this.ws.readyState != WebSocket.OPEN) {
+            return false;
+        }
+        this.ws.send(command);
+        return true;
+    }
+
+    poll() {
+        this.pollTimer = 0;
+        if (this.stopped) {
+            return;
+        }
+        if (mtExited) {
+            // The game is gone, so there is nothing left to join.
+            joinWatchStop();
+            return;
+        }
+        if (!this.send('JOINREQS ' + this.joinCode)) {
+            return;
+        }
+        const ws = this.ws;
+        this.answerTimer = setTimeout(() => { this.lost(ws); }, JOIN_ANSWER_TIMEOUT_MS);
+    }
+
+    onMessage(e) {
+        const parts = (typeof e.data === 'string') ? e.data.split(' ') : [];
+        // Replies to JOINDECIDE and JOINUNBLOCK need nothing done. The next
+        // poll shows their effect.
+        if (parts[0] !== 'JOINREQS') {
+            return;
+        }
+        clearTimeout(this.answerTimer);
+        this.answerTimer = 0;
+        if (parts[1] === 'FAILED') {
+            this.closed();
+            return;
+        }
+        const blocked = Number(parts[2]);
+        if (parts[1] !== 'OK' || !Number.isInteger(blocked) || blocked < 0
+                || (parts.length - 3) % 3 != 0) {
+            this.lost(this.ws);
+            return;
+        }
+        this.backoff = JOIN_RECONNECT_MIN_MS;
+        const requests = [];
+        for (let i = 3; i < parts.length; i += 3) {
+            const [id, name, masked] = parts.slice(i, i + 3);
+            if (/^[0-9]{1,20}$/.test(id) && JOIN_NAME_RE.test(name)
+                    && JOIN_MASKED_RE.test(masked)) {
+                requests.push({ id, name, masked });
+            }
+        }
+        this.requests = requests;
+        // Forget answers once the proxy has stopped reporting them.
+        for (const id of this.decided) {
+            if (!requests.some((r) => r.id === id)) {
+                this.decided.delete(id);
+            }
+        }
+        if (this.blocked != blocked) {
+            this.blocked = blocked;
+            syncOpenState();
+        }
+        this.showNext();
+        this.pollTimer = setTimeout(() => { this.poll(); }, JOIN_POLL_MS);
+    }
+
+    // The proxy no longer has this game open: the assignment expired or the
+    // proxy restarted. The port it gave out is gone with it.
+    closed() {
+        consolePrint('The game is no longer open to the internet.');
+        const joinCode = this.joinCode;
+        joinWatchStop();
+        if (joinCode == settingsJoinCode) {
+            settingsOpenWhere = '';
+            syncOpenState();
+        }
+    }
+
+    // Puts the oldest unanswered request in front of the host, unless it is
+    // already there.
+    showNext() {
+        const waiting = this.requests.filter((r) => !this.decided.has(r.id));
+        if (joinPopup && waiting.some((r) => r.id === joinPopup.request.id)) {
+            return;
+        }
+        closeJoinPopup();
+        if (waiting.length > 0) {
+            openJoinPopup(this, waiting[0]);
+        }
+    }
+
+    // Sends the host's answer. Returns false if it could not be sent, in
+    // which case the request stays up to be answered again.
+    decide(id, decision) {
+        if (!this.send(`JOINDECIDE ${this.joinCode} ${id} ${decision}`)) {
+            return false;
+        }
+        this.decided.add(id);
+        if (decision === 'BLOCK') {
+            this.blocked++;
+            syncOpenState();
+        }
+        this.showNext();
+        return true;
+    }
+
+    unblock() {
+        if (this.send('JOINUNBLOCK ' + this.joinCode)) {
+            this.blocked = 0;
+            syncOpenState();
+        }
+    }
+
+    stop() {
+        this.stopped = true;
+        clearTimeout(this.pollTimer);
+        clearTimeout(this.answerTimer);
+        clearTimeout(this.reconnectTimer);
+        if (this.ws) {
+            const ws = this.ws;
+            ws.onopen = ws.onerror = ws.onclose = ws.onmessage = null;
+            ws.close();
+            this.ws = null;
+        }
+    }
+}
+
+const joinCSS = `
+/* Lives in #settings_panel, after the menu, so it sits in the top right
+   corner under the gear, or under the menu while that is open. */
+#luanti_join_panel {
+  margin-top: 4px;
+  margin-left: auto;
+  /* The same width as the menu, so the two line up */
+  width: 240px;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 2px solid #a33a3a;
+  background-color: white;
+  color: black;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+  font-family: arial, sans-serif;
+  font-size: 13px;
+}
+
+#luanti_join_panel p {
+  margin: 0 0 8px 0;
+  line-height: 1.35;
+  /* A long name never pushes the panel wider */
+  overflow-wrap: anywhere;
+}
+
+#luanti_join_who {
+  font-weight: bold;
+}
+
+#luanti_join_buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+#luanti_join_buttons button {
+  flex: 1;
+  padding: 6px 0;
+  font-size: 13px;
+  border: 0;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+#luanti_join_buttons button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#luanti_join_accept {
+  background-color: #3d7ab5;
+  color: #ffffff;
+}
+
+#luanti_join_ignore {
+  background-color: #d8d8d8;
+  color: black;
+}
+
+#luanti_join_block {
+  background-color: #a33a3a;
+  color: #ffffff;
+}
+`;
+
+// The request on screen, as {panel, request, armTimer}, or null.
+var joinPopup = null;
+
+// Asks the host about one join request. Everything from the proxy goes in
+// as text, never as markup.
+//
+// It must not get in the way of someone playing. It sits quietly in the
+// corner, leaves the pointer lock alone (the buttons can only be clicked once
+// the host frees the mouse themselves), and never takes keyboard focus, so
+// every keypress keeps going to the game.
+function openJoinPopup(watcher, request) {
+    if (!document.getElementById('luanti_join_style')) {
+        const style = document.createElement('style');
+        style.id = 'luanti_join_style';
+        style.innerText = joinCSS;
+        document.head.appendChild(style);
+    }
+    const panel = document.createElement('div');
+    panel.id = 'luanti_join_panel';
+    // Announced, but not a dialog, since it never takes focus.
+    panel.setAttribute('role', 'alert');
+
+    const who = document.createElement('p');
+    who.id = 'luanti_join_who';
+    who.textContent =
+        `User '${request.name}' from ${request.masked} wants access to your server.`;
+    const warning = document.createElement('p');
+    warning.textContent = 'Only accept connections from people you know. ' +
+        'Uninvited guests can grief your world.';
+
+    const buttons = document.createElement('div');
+    buttons.id = 'luanti_join_buttons';
+    const choices = [
+        ['luanti_join_accept', 'Accept', 'ACCEPT'],
+        ['luanti_join_ignore', 'Ignore', 'IGNORE'],
+        ['luanti_join_block', 'Block', 'BLOCK'],
+    ];
+    const buttonEls = choices.map(([id, label, decision]) => {
+        const button = document.createElement('button');
+        button.id = id;
+        button.type = 'button';
+        button.textContent = label;
+        // Disabled until armed. Never focused: out of the tab order, and a
+        // click does not move focus either (that is mousedown's default),
+        // so neither Enter nor Space can ever answer it, and the game keeps
+        // the keyboard after a click.
+        button.disabled = true;
+        button.tabIndex = -1;
+        button.addEventListener('mousedown', (e) => { e.preventDefault(); });
+        button.addEventListener('click', () => {
+            watcher.decide(request.id, decision);
+        });
+        buttons.appendChild(button);
+        return button;
+    });
+
+    panel.append(who, warning, buttons);
+    settingsPanel.appendChild(panel);
+    const armTimer = setTimeout(() => {
+        for (const button of buttonEls) {
+            button.disabled = false;
+        }
+    }, JOIN_ARM_MS);
+    joinPopup = { panel, request, armTimer };
+}
+
+function closeJoinPopup() {
+    if (joinPopup) {
+        clearTimeout(joinPopup.armTimer);
+        joinPopup.panel.remove();
+        joinPopup = null;
+    }
 }
 
 // Resizing the canvas on every pointermove is expensive, so coalesce into frames.
