@@ -9,10 +9,150 @@
     <script type="text/javascript" src="%__RELEASE_UUID__%/launcher.js"></script>
     <script type="text/javascript">
 
-      // The proxy speaks both WebTransport and WebSocket.
-      // WT is preferred, with fallback to WS on connect failure
-      const PROXY_WT = "https://luanti.dustlabs.io:7770/";
-      const PROXY_WS = "wss://luanti.dustlabs.io:7777/";
+      // The regional proxies. Each speaks both WebTransport and WebSocket.
+      // WT is preferred, with fallback to WS on connect failure.
+      const PROXY_REGIONS = [
+          ['na.dustlabs.io', 'North America (Dallas)'],
+          ['sa.dustlabs.io', 'South America (Sao Paulo)'],
+          ['eu.dustlabs.io', 'Europe (Frankfurt)'],
+          ['as.dustlabs.io', 'Asia (Singapore)'],
+          ['oc.dustlabs.io', 'Australia (Melbourne)'],
+      ];
+
+      // Used when no proxy answers in time.
+      const DEFAULT_PROXY_HOST = 'eu.dustlabs.io';
+
+      // How long the proxies get to answer before one is picked.
+      const PROXY_PROBE_MS = 2000;
+
+      // PINGs sent to each proxy, one after another. The best round trip
+      // counts.
+      const PROXY_PINGS = 3;
+
+      function proxyUrls(host) {
+          return [`wss://${host}:7777/`, `https://${host}:7770/`];
+      }
+
+      // Connects to every proxy at once and PINGs each over its WebSocket.
+      // Resolves to [wsUrl, wtUrl] for the one with the best round trip, once
+      // every proxy has answered or failed, or after PROXY_PROBE_MS at most.
+      // Only the PINGs are timed: the connection itself takes several round
+      // trips (TCP, TLS), and more for a cold DNS lookup.
+      function chooseProxy() {
+          return new Promise((resolve) => {
+              const start = performance.now();
+              const since = (t) => Math.round(performance.now() - t);
+              let decided = false;
+
+              const probes = PROXY_REGIONS.map(([host, region]) => {
+                  const probe = {
+                      host, region, ws: null, connected: false, done: false,
+                      pongs: 0, best: Infinity, sentAt: 0,
+                  };
+                  const stop = () => {
+                      probe.done = true;
+                      probe.ws.onopen = probe.ws.onmessage = null;
+                      probe.ws.onerror = probe.ws.onclose = null;
+                      probe.ws.close();
+                  };
+                  const fail = (why) => {
+                      if (probe.done || decided) {
+                          return;
+                      }
+                      consolePrint(`Proxy ${host}: ${why} after ${since(start)} ms`);
+                      stop();
+                      settleIfDone();
+                  };
+                  const ping = () => {
+                      probe.sentAt = performance.now();
+                      probe.ws.send(`PING ${probe.pongs}`);
+                  };
+                  probe.stop = stop;
+                  try {
+                      probe.ws = new WebSocket(proxyUrls(host)[0]);
+                  } catch (err) {
+                      consolePrint(`Proxy ${host}: ${err.message}`);
+                      probe.done = true;
+                      return probe;
+                  }
+                  probe.ws.onopen = () => {
+                      probe.connected = true;
+                      consolePrint(`Proxy ${host}: connected in ${since(start)} ms`);
+                      ping();
+                  };
+                  probe.ws.onmessage = (event) => {
+                      if (event.data !== `PONG ${probe.pongs}`) {
+                          fail(`unexpected reply ${JSON.stringify(String(event.data))}`);
+                          return;
+                      }
+                      const rtt = since(probe.sentAt);
+                      probe.pongs++;
+                      probe.best = Math.min(probe.best, rtt);
+                      consolePrint(`Proxy ${host}: pong in ${rtt} ms`);
+                      if (probe.pongs < PROXY_PINGS) {
+                          ping();
+                      } else {
+                          // The first proxy through every PING wins outright.
+                          stop();
+                          decide(probe);
+                      }
+                  };
+                  probe.ws.onerror = () => fail('connection error');
+                  probe.ws.onclose = (event) => fail(`connection closed (code ${event.code})`);
+                  return probe;
+              });
+
+              function settleIfDone() {
+                  if (probes.length == PROXY_REGIONS.length && probes.every(p => p.done)) {
+                      decide();
+                  }
+              }
+
+              // finished is the proxy that just answered every PING, if any.
+              // Otherwise the decision falls to the best round trip so far.
+              function decide(finished = null) {
+                  if (decided) {
+                      return;
+                  }
+                  decided = true;
+                  clearTimeout(timer);
+                  for (const probe of probes) {
+                      if (probe.done) {
+                          continue;
+                      }
+                      if (finished) {
+                          // Not given its full time, so not a timeout.
+                      } else if (!probe.connected) {
+                          consolePrint(`Proxy ${probe.host}: timed out connecting`);
+                      } else if (probe.pongs == 0) {
+                          consolePrint(`Proxy ${probe.host}: timed out waiting for pong`);
+                      }
+                      probe.stop();
+                  }
+                  // Lowest round trip wins. A tie goes to the earlier region.
+                  let winner = finished;
+                  for (const probe of (finished ? [] : probes)) {
+                      if (probe.pongs > 0 && (!winner || probe.best < winner.best)) {
+                          winner = probe;
+                      }
+                  }
+                  if (winner) {
+                      consolePrint(`Selected proxy ${winner.host}, ${winner.region} (${winner.best} ms)`);
+                      resolve(proxyUrls(winner.host));
+                  } else {
+                      consolePrint(`No proxy answered, using the default ${DEFAULT_PROXY_HOST}`);
+                      resolve(proxyUrls(DEFAULT_PROXY_HOST));
+                  }
+              }
+
+              const timer = setTimeout(decide, PROXY_PROBE_MS);
+              // Every proxy may already have failed, synchronously.
+              settleIfDone();
+          });
+      }
+
+      // Started before anything else, so the probe overlaps the downloads.
+      const proxyChoice = chooseProxy();
 
       function printFatal(message) {
           consolePrint("**************** FATAL ERROR ******************");
@@ -94,12 +234,18 @@
           consolePrint("Data Packs: " + JSON.stringify(args.packs, null, '    '));
           consolePrint("Storage: " + storage);
 
-          mtl.setProxy(PROXY_WS, PROXY_WT);
           // The browser's language is only a default, and a language already
           // in minetest.conf (say, one picked in-game) is kept. A ?lang=
           // parameter asks for a language for this visit, so it replaces it.
           mtl.setLang(getDefaultLanguage(), params.has('lang'));
-          mtl.launch(args);
+
+          // Launching waits for the proxy probe started at the top of the
+          // page. The launcher's own loading (the wasm module, the base and
+          // certs packs) is already under way meanwhile.
+          proxyChoice.then(([wsUrl, wtUrl]) => {
+              mtl.setProxy(wsUrl, wtUrl);
+              mtl.launch(args);
+          });
       }
 
       startLuanti();

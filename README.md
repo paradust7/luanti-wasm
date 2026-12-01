@@ -96,18 +96,18 @@ certs.pack) on every run.
 Network Play
 ------------
 
-By default, the proxy server is set to `wss://luanti.dustlabs.io:7777/` (in static/launcher.js),
+By default, the proxy server is set to `luanti.dustlabs.io` (in static/launcher.js),
 which is the test development server. This is necessary for ContentDB and network play, since
 websites cannot open normal TCP/UDP sockets. This proxy is located in California. There are
-regional proxies which may perform better depending on your location, but until
-`luanti.dustlabs.io` is officially launched, they may only be online intermittently.
+regional proxies which may perform better depending on your location.
 
-North America (Dallas)    - wss://luanti-na.dustlabs.io:7777/
-South America (Sao Paulo) - wss://luanti-sa.dustlabs.io:7777/
-Europe (Frankfurt)        - wss://luanti-eu.dustlabs.io:7777/
-Asia (Singapore)          - wss://luanti-as.dustlabs.io:7777/
-Australia (Melbourne)     - wss://luanti-oc.dustlabs.io:7777/
+North America (Dallas)    - na.dustlabs.io
+South America (Sao Paulo) - sa.dustlabs.io
+Europe (Frankfurt)        - eu.dustlabs.io
+Asia (Singapore)          - as.dustlabs.io
+Australia (Melbourne)     - oc.dustlabs.io
 
+In all cases, port 7777 is wss (secure websocket) and port 7770 is webtransport.
 If you wish to run your own proxy, the experimental Rust proxy is available at:
 
 https://github.com/paradust7/lwproxy
