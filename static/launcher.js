@@ -2,7 +2,7 @@
 
 // These are relative paths
 const RELEASE_DIR = '%__RELEASE_UUID__%'; // set by build_www.sh
-const DEFAULT_PACKS_DIR = RELEASE_DIR + '/packs';
+const PACKS_DIR = RELEASE_DIR + '/packs';
 
 // Wrap the constructor of Worker so that every worker thread
 // created by the module can use 'luantiLog' messages to dump
@@ -404,16 +404,6 @@ class LaunchScheduler {
         window.requestAnimationFrame(this.invokeCallbacks.bind(this));
     }
 
-    clearCondition(name, newCallback = null, deps = []) {
-        if (!this.isSet(name)) {
-            throw new Error('clearCondition called on unset condition');
-        }
-        const arr = this.conditions.get(name);
-        arr[0] = false;
-        arr[1] = new Set(deps);
-        arr[2] = newCallback;
-    }
-
     invokeCallbacks() {
         const callbacks = [];
         this.conditions.forEach(v => {
@@ -449,16 +439,10 @@ function callMain() {
 
 var emloop_init_fs;
 var emloop_install_pack;
-var emloop_remove_pack;
-var emloop_disk_usage;
-var emloop_delete_world;
-var emloop_zip_world;
-var emloop_install_zip;
 var emloop_set_conf;
 var emloop_invoke_main;
 var emloop_request_exit;
 var emloop_terminal_input;
-var emloop_terminal_resize;
 var irrlicht_resize;
 var irrlicht_set_clipboard;
 var irrlicht_paste;
@@ -470,18 +454,11 @@ var emsocket_get_joincode;
 // Called when the wasm module is ready
 function emloop_ready() {
     emloop_init_fs = Module.cwrap("emloop_init_fs", null, ["number"]);
-    emloop_install_pack = Module.cwrap("emloop_install_pack", null, ["number", "number", "number", "number"]);
-    emloop_remove_pack = Module.cwrap("emloop_remove_pack", null, ["number"]);
-    emloop_disk_usage = Module.cwrap("emloop_disk_usage", null, ["number", "number"]);
-    emloop_delete_world = Module.cwrap("emloop_delete_world", null, ["number"]);
-    emloop_zip_world = Module.cwrap("emloop_zip_world", null, ["number"]);
-    emloop_install_zip = Module.cwrap("emloop_install_zip", null,
-                               ["number", "number", "number", "number", "number", "number"]);
+    emloop_install_pack = Module.cwrap("emloop_install_pack", null, ["number", "number", "number"]);
     emloop_set_conf = Module.cwrap("emloop_set_conf", null, ["number", "number"]);
     emloop_invoke_main = Module.cwrap("emloop_invoke_main", null, ["number", "number"]);
     emloop_request_exit = Module.cwrap("emloop_request_exit", null, []);
     emloop_terminal_input = Module.cwrap("emloop_terminal_input", null, ["number", "number"]);
-    emloop_terminal_resize = Module.cwrap("emloop_terminal_resize", null, ["number", "number"]);
     irrlicht_resize = Module.cwrap("irrlicht_resize", null, ["number", "number"]);
     irrlicht_set_clipboard = Module.cwrap("irrlicht_set_clipboard", null, ["number"]);
     irrlicht_paste = Module.cwrap("irrlicht_paste", null, []);
@@ -539,11 +516,6 @@ function volumeWorkerFailed(addr, message) {
     }
 }
 
-// Resolves once the wasm module has mounted /luanti: to true if what backs it
-// is persistent, false if it is memory. Never resolves if mounting failed.
-var mtFsActiveResolve;
-const mtFsActive = new Promise((resolve) => { mtFsActiveResolve = resolve; });
-
 // Called by the wasm module once /luanti has a backend. `active` is 1 if that
 // backend is persistent, meaning the tree survives a page reload.
 function emloop_fs_ready(active) {
@@ -551,7 +523,6 @@ function emloop_fs_ready(active) {
     consolePrint(mtLauncher.storageActive
         ? `Persistent storage (${mtLauncher.storageMode}) is enabled`
         : "Storage is in memory; worlds will be lost when this page closes");
-    mtFsActiveResolve(mtLauncher.storageActive);
     mtScheduler.setCondition("fsReady");
 }
 
@@ -592,88 +563,9 @@ function emloop_pack_progress(name, fraction) {
 
 // Called by the wasm module once a pack has finished unpacking.
 function emloop_pack_installed(name) {
-    if (!mtLauncher) {
-        return;
-    }
-    if (mtLauncher.onprogress) {
+    if (mtLauncher && mtLauncher.onprogress) {
         mtLauncher.onprogress(`install:${name}`, 1.0);
     }
-    mtLauncher.notePackInstalled(name);
-}
-
-// Called by the wasm module while a pack is being deleted.
-function emloop_pack_remove_progress(name, fraction) {
-    if (mtLauncher && mtLauncher.onprogress) {
-        mtLauncher.onprogress(`remove:${name}`, fraction);
-    }
-}
-
-// Called by the wasm module once a pack has been deleted, or once it turned
-// out there was nothing to delete.
-function emloop_pack_removed(name, ok) {
-    if (!mtLauncher) {
-        return;
-    }
-    if (ok && mtLauncher.onprogress) {
-        mtLauncher.onprogress(`remove:${name}`, 1.0);
-    }
-    mtLauncher.notePackRemoved(name, ok != 0);
-}
-
-// Called by the wasm module with how much space something takes up, in bytes.
-// A negative count means there was nothing to measure.
-function emloop_usage_result(kind, name, bytes) {
-    if (mtLauncher) {
-        mtLauncher.noteUsage(kind, name, (bytes >= 0) ? bytes : null);
-    }
-}
-
-// Called by the wasm module while a world is being deleted.
-function emloop_world_delete_progress(dir, fraction) {
-    if (mtLauncher && mtLauncher.onprogress) {
-        mtLauncher.onprogress(`delete:${dir}`, fraction);
-    }
-}
-
-// Called by the wasm module once a world has been deleted, or once it turned
-// out there was nothing to delete.
-function emloop_world_deleted(dir, ok) {
-    if (!mtLauncher) {
-        return;
-    }
-    if (ok && mtLauncher.onprogress) {
-        mtLauncher.onprogress(`delete:${dir}`, 1.0);
-    }
-    mtLauncher.noteWorldDeleted(dir, ok != 0);
-}
-
-// Called by the wasm module while a world is being packed into a zip.
-function emloop_zip_progress(dir, fraction) {
-    if (mtLauncher && mtLauncher.onprogress) {
-        mtLauncher.onprogress(`zip:${dir}`, fraction);
-    }
-}
-
-// Called by the wasm module while a world or game is being installed from a
-// zip. `phase` is 'delete' while what was installed under the same name is
-// being cleared out, and 'install' while the archive is being unpacked.
-function emloop_zip_install_progress(kind, name, phase, fraction) {
-    if (mtLauncher && mtLauncher.onprogress) {
-        mtLauncher.onprogress(
-            `${(phase == 'delete') ? 'wipe' : 'unzip'}:${name}`, fraction);
-    }
-}
-
-// Called by the wasm module once a world or game from a zip is installed, or
-// once it turned out it could not be.
-function emloop_zip_installed(kind, name, ok) {
-    if (!mtLauncher) {
-        return;
-    }
-    if (ok && mtLauncher.onprogress) {
-        mtLauncher.onprogress(`unzip:${name}`, 1.0);
-    }
-    mtLauncher.noteZipInstalled(kind, name, ok != 0);
 }
 
 // Called when main() has returned.
@@ -693,22 +585,6 @@ function emloop_exited(status) {
     if (mtLauncher && mtLauncher.onexit) {
         mtLauncher.onexit(status);
     }
-}
-
-// Called by the wasm module once a world has been zipped. Null means error.
-function emloop_world_zipped(dir, ptr, size) {
-    if (!mtLauncher) {
-        return;
-    }
-    let blob = null;
-    if (ptr) {
-        // The memory belongs to the caller, so make a copy.
-        blob = new Blob([HEAPU8.slice(ptr, ptr + size)], {type: 'application/zip'});
-        if (mtLauncher.onprogress) {
-            mtLauncher.onprogress(`zip:${dir}`, 1.0);
-        }
-    }
-    mtLauncher.noteWorldZipped(dir, blob);
 }
 
 function makeArgv(args) {
@@ -852,14 +728,6 @@ async function startTerminal() {
 
     // Raw, the way a tty delivers input.
     xTerminal.onData(sendTerminalInput);
-
-    // The module is told the size for the same reason a program is sent
-    // SIGWINCH: it is what decides how to lay the screen out.
-    xTerminal.onResize(({cols, rows}) => {
-        if (emloop_terminal_resize && !mtExited) {
-            emloop_terminal_resize(cols, rows);
-        }
-    });
 
     // Sized before anything is written, so that what is written wraps to the
     // width it is going to be read at.
@@ -1314,22 +1182,15 @@ function setupConsoleSplitter() {
     splitter.addEventListener('pointercancel', stopDrag);
 }
 
-var enableTracing = false;
-
 // All console printing goes through this function.
 // Use 'echo' to avoid double-printing to javascript console.
 function consolePrint(text, echo = true) {
-    if (enableTracing) {
-        console.trace(text);
-    } else if (echo) {
+    if (echo) {
         console.log(text);
     }
     consoleText.push(text + "\n");
     consoleDirty = true;
     terminalPrintLine(text);
-    if (mtLauncher && mtLauncher.onprint) {
-        mtLauncher.onprint(text);
-    }
 }
 
 var Module = {
@@ -1895,31 +1756,6 @@ class LuantiArgs {
         return args;
     }
 
-    toQueryString() {
-        const params = new URLSearchParams();
-        if (this.go) params.append('go', '');
-        if (this.server) params.append('server', '');
-        if (this.name) params.append('name', this.name);
-        if (this.password) params.append('password', this.password);
-        if (this.gameid) params.append('gameid', this.gameid);
-        if (this.address) params.append('address', this.address);
-        if (this.port) params.append('port', this.port.toString());
-        if (this.world) params.append('world', this.world);
-        const extra_packs = [];
-        this.packs.forEach(v => {
-            if (v != 'base' && v != this.gameid) {
-                extra_packs.push(v);
-            }
-        });
-        if (extra_packs.length) {
-            params.append('packs', extra_packs.join(','));
-        }
-        if (this.extra.length) {
-            params.append('extra', this.extra.join(','));
-        }
-        return params.toString();
-    }
-
     static fromQueryString(qs) {
         const r = new LuantiArgs();
         const params = new URLSearchParams(qs);
@@ -1952,24 +1788,15 @@ class LuantiArgs {
 //
 // With persistent storage the whole /luanti tree survives a reload: worlds,
 // minetest.conf, the cache and anything installed from ContentDB. The wasm
-// module does all of it -- mounting, unpacking packs and remembering which
-// versions are installed -- so the page never touches the origin private file
-// system itself, apart from the window lock of the 'opfs' mode (StorageLock).
+// module does file operations, so the page never touches OPFS itself, apart
+// from the lock of the 'opfs' mode (StorageLock).
+//
+// Packs are downloaded and unpacked on every run, over whatever an earlier run
+// left there. They are served immutable, so the download is usually cached.
 
 // The file the lock that keeps two windows apart is taken on, in 'opfs' mode.
 // Nothing reads or writes it; it exists only to be locked. See StorageLock.
 const LOCK_FILE = 'luanti/.lockfile';
-
-// These packs install outside /luanti (the CA certificate bundle lands in
-// /etc/ssl/certs, which is always in memory), so they cannot be remembered and
-// must be unpacked on every run.
-const VOLATILE_PACKS = new Set(['certs']);
-
-// These packs are part of the release rather than the content: they are built
-// alongside luanti.wasm and only make sense with it, so they always come from
-// the directory the release was published in, whatever packs directory the
-// page has since picked out for games.
-const RELEASE_PACKS = new Set(['base', 'certs']);
 
 // A minetest.conf key and value as the module's parser reads them: one line
 // each, and nothing that would look like the start of another entry.
@@ -1983,23 +1810,9 @@ function confPair(key, value) {
     return [key, value];
 }
 
-// A pack name becomes part of a URL and of a file name. Keep it boring.
-// Mirrors validPackName() in mainloop.cpp.
+// The pack name is inserted into a URL for download. Make sure it is safe.
 function validPackName(name) {
     return /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/.test(name);
-}
-
-// What a pack URL says about the contents it serves. Pack paths carry the
-// release id and are served immutable, so the path identifies the contents.
-// The origin is left out, so that a pack stays installed when the same release
-// is later fetched from a different mirror. The module compares this against
-// what it recorded, and skips unpacking a pack it already has.
-function packVersion(packUrl) {
-    try {
-        return new URL(packUrl, window.location.href).pathname;
-    } catch (err) {
-        return packUrl;
-    }
 }
 
 // In 'opfs' mode, only one browser window at a time can run Luanti from
@@ -2080,10 +1893,6 @@ class StorageLock {
     }
 }
 
-// Firefox creates files in persistent storage about ten times slower than
-// other browsers do, and unpacking a game means creating thousands of them,
-// which takes minutes. Firefox forks carry the same engine and the same cost,
-// and they all say Firefox here.
 class LuantiLauncher {
     // Set once the storage probe has started, after which the storage mode
     // can no longer be changed.
@@ -2092,10 +1901,6 @@ class LuantiLauncher {
     // In 'opfs' mode, held for as long as this window is the one running the
     // game. Unused in the other modes.
     #lock = new StorageLock();
-
-    // Games installed from a ZIP the player dropped on the page during this
-    // visit. There is nothing to fetch for these.
-    #localPacks = new Set();
 
     // Takes over the page: the body is replaced with the full-window terminal,
     // with the canvas under it, and the wasm module starts loading.
@@ -2106,28 +1911,11 @@ class LuantiLauncher {
         mtLauncher = this;
         this.args = null;
         this.onprogress = null; // function(name, percent done)
-        this.onready = null; // function()
         this.onerror = null; // function(message)
-        this.onprint = null; // function(text)
         this.onexit = null; // function(status) when main() returns
         this.addedPacks = new Set();
-        // pack name -> a promise settled once the module has unpacked it.
-        this.packInstalls = new Map();
-        // pack name -> a promise settled once the module has deleted it.
-        this.packRemovals = new Map();
-        // 'kind:name' -> a promise settled once the module has measured it.
-        this.usageQueries = new Map();
-        // world directory -> a promise settled once the module has deleted it.
-        this.worldDeletions = new Map();
-        // world directory -> a promise settled once the module has packed it.
-        this.worldZips = new Map();
-        // 'kind:name' -> a promise settled once the module has installed it
-        // from a zip.
-        this.zipInstalls = new Map();
         this.proxyUrl = "wss://luanti.dustlabs.io:7777/";
         this.proxyWtUrl = "https://luanti.dustlabs.io:7770/";
-        this.packsDir = DEFAULT_PACKS_DIR;
-        this.packsDirIsCors = false;
         this.conf = new Map();
         this.confOverrides = new Map();
         // 'memory' | 'opfs' | 'volume'. See setStorage().
@@ -2175,7 +1963,7 @@ class LuantiLauncher {
         mtScheduler.addCondition("wasmReady", loadWasm);
         mtScheduler.addCondition("fsReady", initFs, ['wasmReady', 'storageProbed']);
         mtScheduler.addCondition("launch_called");
-        mtScheduler.addCondition("ready", this.#notifyReady.bind(this), ['fsReady']);
+        mtScheduler.addCondition("ready", () => mtScheduler.setCondition("ready"), ['fsReady']);
         mtScheduler.addCondition("main_called", callMain, ['ready', 'launch_called']);
         this.addPack('base');
         this.addPack('certs');
@@ -2241,256 +2029,10 @@ class LuantiLauncher {
         }
     }
 
-    // True once the wasm module has confirmed /luanti is persistent.
-    // Only meaningful after 'onready'.
-    isPersistent() {
-        return this.storageActive;
-    }
-
-    // True once launch() has been called. Nothing can be installed or removed
-    // after that: the module is running Luanti, or is about to be.
+    // True once launch() has been called. No packs can be added after that:
+    // the module is running Luanti, or is about to be.
     isLaunched() {
         return mtScheduler.isSet("launch_called");
-    }
-
-    // The version the current packs directory would install for `name`. A pack
-    // recorded under a different version is out of date, and adding it again
-    // replaces what is installed.
-    availablePackVersion(name) {
-        return packVersion(this.#packsDirFor(name) + '/' + name + '.pack');
-    }
-
-    // The directory `name` is served from.
-    #packsDirFor(name) {
-        return RELEASE_PACKS.has(name) ? DEFAULT_PACKS_DIR : this.packsDir;
-    }
-
-    // Take `name` back out of persistent storage: everything it installed is
-    // deleted, and it stops counting as installed. Worlds and anything the
-    // player installed themselves are not part of a pack, and stay.
-    //
-    // The module does the deleting, because /luanti is mounted there: deleting
-    // underneath the mount from here would leave it still seeing the files.
-    // How far along it is arrives through onprogress as `remove:<name>`.
-    async removePack(name) {
-        if (mtScheduler.isSet("launch_called")) {
-            throw new Error("Cannot remove packs after launch");
-        }
-        if (!validPackName(name)) {
-            throw new Error(`Invalid pack name: ${name}`);
-        }
-        // Waiting on the mount also waits for the module to be callable.
-        if (!(await mtFsActive)) {
-            throw new Error("There is no persistent storage to remove from");
-        }
-        const removal = this.#packRemoval(name);
-        const namePtr = stringToNewUTF8(name);
-        emloop_remove_pack(namePtr);
-        _free(namePtr);
-        if (!(await removal.promise)) {
-            throw new Error(`Could not remove ${name}`);
-        }
-        // Adding it again has to download and unpack it afresh, from the
-        // server: a game that came from a zip is not there any more either.
-        this.#localPacks.delete(name);
-        this.addedPacks.delete(name);
-        this.packInstalls.delete(name);
-        mtScheduler.removeCondition("fetched:" + name);
-        mtScheduler.removeCondition("installed:" + name);
-    }
-
-    // How much space `name` is taking up in persistent storage, in bytes, or
-    // null if that cannot be told. `kind` is 'pack' for an installed pack,
-    // which counts only what the pack itself laid down, or 'world' for a saved
-    // world, which counts everything in it.
-    //
-    // The module does the adding up, on the worker that runs main(). Walking a
-    // whole tree from the page would mean a round trip to the OPFS worker for
-    // every single file, and the page would be sitting still throughout.
-    async diskUsage(kind, name) {
-        if (!(await mtFsActive)) {
-            return null;
-        }
-        // After launch the module is running the game and no longer answering.
-        if (mtScheduler.isSet("launch_called")) {
-            return null;
-        }
-        const key = `${kind}:${name}`;
-        const existing = this.usageQueries.get(key);
-        if (existing) {
-            return existing.promise;
-        }
-        const entry = {};
-        entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
-        this.usageQueries.set(key, entry);
-        const kindPtr = stringToNewUTF8(kind);
-        const namePtr = stringToNewUTF8(name);
-        emloop_disk_usage(kindPtr, namePtr);
-        _free(kindPtr);
-        _free(namePtr);
-        return entry.promise;
-    }
-
-    // Internal. Called once the module has measured something.
-    noteUsage(kind, name, bytes) {
-        const key = `${kind}:${name}`;
-        const entry = this.usageQueries.get(key);
-        if (entry) {
-            this.usageQueries.delete(key);
-            entry.resolve(bytes);
-        }
-    }
-
-    // Delete the saved world in the `dir` directory, and everything in it.
-    // There is no undoing this, and no copy anywhere else.
-    //
-    // The module does the deleting, for the same reason it does the deleting
-    // of a pack: /luanti is mounted there. How far along it is arrives through
-    // onprogress as `delete:<dir>`.
-    async deleteWorld(dir) {
-        if (mtScheduler.isSet("launch_called")) {
-            throw new Error("Cannot delete worlds after launch");
-        }
-        if (!(await mtFsActive)) {
-            throw new Error("There is no persistent storage to delete from");
-        }
-        if (this.worldDeletions.has(dir)) {
-            throw new Error(`Already deleting ${dir}`);
-        }
-        const entry = {};
-        entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
-        this.worldDeletions.set(dir, entry);
-        const dirPtr = stringToNewUTF8(dir);
-        emloop_delete_world(dirPtr);
-        _free(dirPtr);
-        if (!(await entry.promise)) {
-            throw new Error(`Could not delete ${dir}`);
-        }
-    }
-
-    // Internal. Called once the module is done deleting `dir`, with whether
-    // there was anything there to delete.
-    noteWorldDeleted(dir, ok) {
-        const entry = this.worldDeletions.get(dir);
-        if (entry) {
-            this.worldDeletions.delete(dir);
-            entry.resolve(ok);
-        }
-    }
-
-    // Pack the saved world in the `dir` directory into a zip archive, and
-    // resolve to it as a Blob for the page to hand to the player.
-    //
-    // Reading and compressing happen in the module, which is the only place
-    // that can read the world without a round trip per file. How far along it
-    // is arrives through onprogress as `zip:<dir>`.
-    async zipWorld(dir) {
-        if (mtScheduler.isSet("launch_called")) {
-            throw new Error("Cannot pack worlds after launch");
-        }
-        if (!(await mtFsActive)) {
-            throw new Error("There is no persistent storage to read from");
-        }
-        if (this.worldZips.has(dir)) {
-            throw new Error(`Already packing ${dir}`);
-        }
-        const entry = {};
-        entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
-        this.worldZips.set(dir, entry);
-        const dirPtr = stringToNewUTF8(dir);
-        emloop_zip_world(dirPtr);
-        _free(dirPtr);
-        const blob = await entry.promise;
-        if (!blob) {
-            throw new Error(`Could not pack ${dir}`);
-        }
-        return blob;
-    }
-
-    // Internal. Called once the module is done packing `dir`, with the archive
-    // or with null if it could not be made.
-    noteWorldZipped(dir, blob) {
-        const entry = this.worldZips.get(dir);
-        if (entry) {
-            this.worldZips.delete(dir);
-            entry.resolve(blob);
-        }
-    }
-
-    // Install a world or a game from a zip archive, replacing whatever is
-    // installed under the same name: the old directory is deleted first, so
-    // that files the old one had and the new one does not are not left behind
-    // to be loaded alongside it.
-    //
-    // `kind` is 'world' or 'game'. `name` is the directory to install as, `dir`
-    // for a world and the game's own folder name for a game. `prefix` is the
-    // folder inside the archive that holds it, which is '' when the archive is
-    // that folder itself. `count` is how many entries lie below that prefix,
-    // which the progress reported along the way counts off. `data` is the
-    // archive, as an ArrayBuffer or a typed array.
-    //
-    // The module records a game as installed under its LOCAL_PACK_VERSION, so
-    // that it is measured and uninstalled like a downloaded one. For the rest
-    // of this visit it is never looked for on the server.
-    //
-    // The module does the unpacking, for the same reason it does a pack's:
-    // /luanti is mounted there, and unpacking from here would mean a round trip
-    // to the worker that owns persistent storage for every file in the
-    // archive. How far along it is arrives through onprogress as `wipe:<name>`
-    // while what was there is cleared out, and `unzip:<name>` while the archive
-    // is unpacked.
-    async installZip(kind, name, prefix, count, data) {
-        if (mtScheduler.isSet("launch_called")) {
-            throw new Error("Cannot install after launch");
-        }
-        if (kind != 'world' && kind != 'game') {
-            throw new Error(`Invalid install kind: ${kind}`);
-        }
-        if (kind == 'game' && !validPackName(name)) {
-            throw new Error(`Invalid game name: ${name}`);
-        }
-        // Waiting on the mount also waits for the module to be callable. This
-        // works without persistent storage, where the install lasts as long as
-        // the page does and no longer.
-        await mtFsActive;
-        const key = `${kind}:${name}`;
-        if (this.zipInstalls.has(key)) {
-            throw new Error(`Already installing ${name}`);
-        }
-        const bytes = (data instanceof Uint8Array) ? data : new Uint8Array(data);
-        // The module takes ownership of this and frees it when it is done.
-        const buf = _malloc(bytes.byteLength);
-        if (!buf) {
-            throw new Error(`Not enough memory to unpack ${name}`);
-        }
-        HEAPU8.set(bytes, buf);
-        const entry = {};
-        entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
-        this.zipInstalls.set(key, entry);
-        const kindPtr = stringToNewUTF8(kind);
-        const namePtr = stringToNewUTF8(name);
-        const prefixPtr = stringToNewUTF8(prefix);
-        emloop_install_zip(kindPtr, namePtr, prefixPtr, count, buf, bytes.byteLength);
-        _free(kindPtr);
-        _free(namePtr);
-        _free(prefixPtr);
-        if (!(await entry.promise)) {
-            throw new Error(`Could not install ${name}`);
-        }
-        if (kind == 'game') {
-            this.#localPacks.add(name);
-        }
-    }
-
-    // Internal. Called once the module is done installing from a zip, with
-    // whether it worked.
-    noteZipInstalled(kind, name, ok) {
-        const key = `${kind}:${name}`;
-        const entry = this.zipInstalls.get(key);
-        if (entry) {
-            this.zipInstalls.delete(key);
-            entry.resolve(ok);
-        }
     }
 
     // Ask the browser not to evict the saved worlds. Chrome decides silently
@@ -2513,24 +2055,6 @@ class LuantiLauncher {
     setProxy(url, wtUrl) {
         this.proxyUrl = url;
         this.proxyWtUrl = wtUrl || "";
-    }
-
-    /*
-     * Set the url for the pack files directory
-     * This can be relative or absolute.
-     */
-    setPacksDir(url, is_cors) {
-        this.packsDir = url;
-        this.packsDirIsCors = is_cors;
-    }
-
-    #notifyReady() {
-        mtScheduler.setCondition("ready");
-        if (this.onready) this.onready();
-    }
-
-    isReady() {
-        return mtScheduler.isSet("ready");
     }
 
     // Set a key/value pair in minetest.conf
@@ -2574,110 +2098,35 @@ class LuantiLauncher {
         }
     }
 
-    // Returns pack status:
-    //   0 - pack has not been added
-    //   1 - pack is downloading
-    //   2 - pack has been installed
-    checkPack(name) {
-       if (!this.addedPacks.has(name)) {
-           return 0;
-       }
-       if (mtScheduler.isSet("installed:" + name)) {
-           return 2;
-       }
-       return 1;
-    }
-
     addPacks(packs) {
         for (const pack of packs) {
             this.addPack(pack);
         }
     }
 
-    // The promise for `name`, created on first use. Settled by
-    // notePackInstalled() once the pack is usable.
-    #packInstall(name) {
-        let entry = this.packInstalls.get(name);
-        if (!entry) {
-            entry = {};
-            entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
-            this.packInstalls.set(name, entry);
-        }
-        return entry;
-    }
-
-    // Internal. Called once `name` has been unpacked, or once it turned out
-    // that persistent storage already holds it or that it came from a zip.
-    notePackInstalled(name) {
-        this.#packInstall(name).resolve();
-    }
-
-    // The promise for the removal of `name`, created when one is asked for.
-    // Unlike an install, a pack can be removed more than once, so the promise
-    // only lasts as long as the removal it belongs to.
-    #packRemoval(name) {
-        const entry = {};
-        entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
-        this.packRemovals.set(name, entry);
-        return entry;
-    }
-
-    // Internal. Called once the module is done deleting `name`, with whether
-    // there was anything there to delete.
-    notePackRemoved(name, ok) {
-        const entry = this.packRemovals.get(name);
-        if (entry) {
-            this.packRemovals.delete(name);
-            entry.resolve(ok);
-        }
-    }
-
-    // Download `name` and unpack it into /luanti. With persistent storage the
-    // module leaves a pack it already has under the same version alone, and
-    // does not unpack it again.
-    //
-    // Resolves once the pack is installed and ready to be used, and rejects if
-    // it could not be downloaded.
+    // Download `name` and unpack it into /luanti, over whatever is there.
+    // main() is not called until every added pack has been unpacked.
     async addPack(name) {
         if (mtScheduler.isSet("launch_called")) {
             throw new Error("Cannot add packs after launch");
         }
         if (this.addedPacks.has(name))
-            return this.#packInstall(name).promise;
+            return;
         if (!validPackName(name)) {
             throw new Error(`Invalid pack name: ${name}`);
         }
         this.addedPacks.add(name);
-        const installDone = this.#packInstall(name).promise;
 
         const fetchedCond = "fetched:" + name;
         const installedCond = "installed:" + name;
-        const packUrl = this.#packsDirFor(name) + '/' + name + '.pack';
-        // A release pack is served from the page's own origin.
-        const isCors = this.packsDirIsCors && !RELEASE_PACKS.has(name);
-        // A pack the module recorded under this version in persistent storage
-        // is already unpacked, and is left alone.
-        const version = VOLATILE_PACKS.has(name) ? '' : this.availablePackVersion(name);
+        const packUrl = PACKS_DIR + '/' + name + '.pack';
 
         let chunks = [];
         let received = 0;
-        let alreadyInstalled = false;
         // This is done here instead of at the bottom, because it needs to
         // be delayed until after the 'fsReady' condition.
         // TODO: Add the ability to `await` a condition instead.
         const installPack = () => {
-            if (alreadyInstalled) {
-                mtScheduler.setCondition(installedCond);
-                if (this.onprogress) {
-                    this.onprogress(`download:${name}`, 1.0);
-                    this.onprogress(`install:${name}`, 1.0);
-                }
-                // The module is never asked to unpack it, so it will not be
-                // the one to report the pack as installed.
-                this.notePackInstalled(name);
-                return;
-            }
-            // Install
             const data = _malloc(received);
             let offset = 0;
             for (const arr of chunks) {
@@ -2690,29 +2139,19 @@ class LuantiLauncher {
                 this.onprogress(`install:${name}`, 0.0);
             }
             const namePtr = stringToNewUTF8(name);
-            const versionPtr = stringToNewUTF8(version);
             // Takes ownership of `data`. Unpacking happens on the worker that
             // runs main(), and reports back through emloop_pack_installed().
-            emloop_install_pack(namePtr, versionPtr, data, received);
+            emloop_install_pack(namePtr, data, received);
             _free(namePtr);
-            _free(versionPtr);
             mtScheduler.setCondition(installedCond);
         };
         mtScheduler.addCondition(fetchedCond, null);
         mtScheduler.addCondition(installedCond, installPack, ["fsReady", fetchedCond]);
         mtScheduler.addDep("main_called", installedCond);
 
-        // A game the player installed from a zip of their own is in place
-        // already and is served from nowhere, so there is nothing to fetch.
-        if (this.#localPacks.has(name)) {
-            consolePrint(`Pack ${name} was installed from a zip`);
-            alreadyInstalled = true;
-            mtScheduler.setCondition(fetchedCond);
-            return installDone;
-        }
         let resp;
         try {
-            resp = await fetch(packUrl, isCors ? { credentials: 'omit' } : {});
+            resp = await fetch(packUrl);
             if (!resp.ok) {
                 // Whatever the server sent instead is not a pack.
                 throw new Error(`${packUrl}: HTTP ${resp.status}`);
@@ -2752,7 +2191,6 @@ class LuantiLauncher {
             }
         }
         mtScheduler.setCondition(fetchedCond);
-        return installDone;
     }
 
     // Start luanti.exe <args>. May be called straight after the constructor:

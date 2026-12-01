@@ -52,7 +52,6 @@ apply_substitutions launcher.js "$RELEASE_DIR"/launcher.js
 apply_substitutions worker.js "$RELEASE_DIR"/worker.js
 apply_substitutions lockworker.js "$RELEASE_DIR"/lockworker.js
 apply_substitutions volworker.js "$RELEASE_DIR"/volworker.js
-apply_substitutions htaccess_packs "$PACKS_DIR"/.htaccess
 popd
 
 # xterm.js, which is the whole interface for a server-only run. Fetching it is
