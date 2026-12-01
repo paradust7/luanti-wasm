@@ -147,11 +147,41 @@ canvas.emscripten {
   cursor: pointer;
 }
 
-#settings_invite_copy {
+#settings_open {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+#settings_open_info {
+  margin-top: 10px;
+  text-align: center;
+}
+
+#settings_open_label {
+  font-weight: bold;
+}
+
+#settings_open_where {
+  display: block;
+  margin-top: 4px;
+  color: black;
+  font-family: 'Lucida Console', Monaco, monospace;
+  /* A long hostname wraps rather than clips */
+  word-break: break-all;
+  /* A single click takes the whole of it */
+  user-select: all;
+  -webkit-user-select: all;
+  cursor: text;
+}
+
+#settings_open_copy {
   display: block;
   margin: 6px auto 0;
   /* Fixed, so the button does not resize as its label changes */
-  min-width: 90px;
+  min-width: 62px;
   padding: 4px 8px;
   cursor: pointer;
 }
@@ -259,7 +289,12 @@ const rtHTML = `
       <div id="settings_address_label">Virtual IP Address</div>
       <span id="settings_address" onclick="selectAddress()"></span>
       <button id="settings_address_copy" onclick="copyAddress()">Copy</button>
-      <button id="settings_invite_copy" onclick="copyInviteLink()" title="Copy a link that lets someone join from desktop Luanti">Invite Link</button>
+      <button id="settings_open" onclick="openToInternet()" title="Let desktop Luanti players anywhere join this game">Open to Internet</button>
+      <div id="settings_open_info" style="display: none">
+        <div id="settings_open_label">Open to Internet:</div>
+        <span id="settings_open_where" onclick="selectOpenWhere()"></span>
+        <button id="settings_open_copy" onclick="copyOpenWhere()">Copy</button>
+      </div>
     </div>
   </div>
 `;
@@ -289,7 +324,10 @@ var settingsExit;
 var settingsConsoleToggle;
 var settingsAddress;
 var settingsAddressCopy;
-var settingsInviteCopy;
+var settingsOpen;
+var settingsOpenInfo;
+var settingsOpenWhereEl;
+var settingsOpenCopy;
 
 function activateBody() {
     const extraCSS = document.createElement("style");
@@ -327,7 +365,10 @@ function activateBody() {
     settingsConsoleToggle = document.getElementById('settings_console_toggle');
     settingsAddress = document.getElementById('settings_address');
     settingsAddressCopy = document.getElementById('settings_address_copy');
-    settingsInviteCopy = document.getElementById('settings_invite_copy');
+    settingsOpen = document.getElementById('settings_open');
+    settingsOpenInfo = document.getElementById('settings_open_info');
+    settingsOpenWhereEl = document.getElementById('settings_open_where');
+    settingsOpenCopy = document.getElementById('settings_open_copy');
     setupSettingsMenu();
 
     progressBar = document.getElementById('progressbar');
@@ -971,9 +1012,17 @@ function readJoinCode() {
 // parse it back out of the element.
 var settingsAddressText = '';
 
-// What readJoinCode() last returned. Unlike the address it is never shown,
-// only put in the link the invite button copies.
+// What readJoinCode() last returned. It is never shown: it is what asks the
+// proxy to open this game to the internet.
 var settingsJoinCode = '';
+
+// Where desktop Luanti connects once this game has been opened to the
+// internet, as "host:port". Empty until then. The port belongs to the
+// assignment the join code came with, so it goes when the join code changes.
+var settingsOpenWhere = '';
+
+// True while the proxy is being asked to open the game.
+var settingsOpening = false;
 
 function refreshAddress() {
     const previous = settingsAddressText;
@@ -986,23 +1035,63 @@ function refreshAddress() {
     // does. Reading it costs a round trip to the I/O thread, so the menu
     // does not pay for one every time it opens.
     if (settingsAddressText != previous || settingsJoinCode == '') {
-        settingsJoinCode = settingsAddressText ? readJoinCode() : '';
+        const joinCode = settingsAddressText ? readJoinCode() : '';
+        if (joinCode != settingsJoinCode) {
+            settingsJoinCode = joinCode;
+            settingsOpenWhere = '';
+        }
     }
-    settingsInviteCopy.disabled = (settingsJoinCode == '');
-    setInviteLabel('Invite Link');
+    if (!settingsOpening) {
+        setOpenLabel(OPEN_LABEL);
+    }
+    setOpenCopyLabel('Copy');
+    syncOpenState();
 }
 
-// Puts the whole address in the document selection, so it can be copied by
-// hand when the clipboard API is unavailable.
-function selectAddress() {
-    if (!settingsAddressText) {
-        return;
-    }
+// Shows either the button that opens the game to the internet, or, once it
+// is open, where desktop players connect.
+function syncOpenState() {
+    const open = (settingsOpenWhere != '');
+    settingsOpen.style.display = open ? 'none' : 'block';
+    settingsOpenInfo.style.display = open ? 'block' : 'none';
+    settingsOpenWhereEl.innerText = settingsOpenWhere;
+    settingsOpen.disabled = (settingsJoinCode == '' || settingsOpening);
+}
+
+// Puts the whole of an element's text in the document selection, so it can be
+// copied by hand when the clipboard API is unavailable.
+function selectText(element) {
     const range = document.createRange();
-    range.selectNodeContents(settingsAddress);
+    range.selectNodeContents(element);
     const selection = window.getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
+}
+
+// Copies text shown in `element` to the clipboard, and reports how that went
+// through setLabel: 'Copied', or 'Ctrl-C' when the clipboard was refused and
+// the text is left selected to be copied by hand.
+function copyShownText(element, text, setLabel) {
+    // Select it as well, so it can still be copied by hand if the clipboard
+    // is refused (navigator.clipboard needs a secure context).
+    selectText(element);
+    const copied = () => { setLabel('Copied'); };
+    const failed = () => { setLabel('Ctrl-C'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(copied, failed);
+        return;
+    }
+    try {
+        document.execCommand('copy') ? copied() : failed();
+    } catch (err) {
+        failed();
+    }
+}
+
+function selectAddress() {
+    if (settingsAddressText) {
+        selectText(settingsAddress);
+    }
 }
 
 var copyLabelTimer = 0;
@@ -1015,103 +1104,93 @@ function setCopyLabel(text) {
 }
 
 function copyAddress() {
-    const address = settingsAddressText;
-    if (!address) {
-        return;
-    }
-    // Select it as well, so it can still be copied by hand if the clipboard
-    // is refused (navigator.clipboard needs a secure context).
-    selectAddress();
-    const copied = () => { setCopyLabel('Copied'); };
-    const failed = () => { setCopyLabel('Ctrl-C'); };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(address).then(copied, failed);
-        return;
-    }
-    try {
-        document.execCommand('copy') ? copied() : failed();
-    } catch (err) {
-        failed();
+    if (settingsAddressText) {
+        copyShownText(settingsAddress, settingsAddressText, setCopyLabel);
     }
 }
 
-var inviteLabelTimer = 0;
-function setInviteLabel(text) {
-    clearTimeout(inviteLabelTimer);
-    settingsInviteCopy.innerText = text;
-    if (text != 'Invite Link') {
-        inviteLabelTimer = setTimeout(() => { setInviteLabel('Invite Link'); }, 1500);
+const OPEN_LABEL = 'Open to Internet';
+
+var openLabelTimer = 0;
+function setOpenLabel(text) {
+    clearTimeout(openLabelTimer);
+    settingsOpen.innerText = text;
+    if (text == 'Failed') {
+        openLabelTimer = setTimeout(() => { setOpenLabel(OPEN_LABEL); }, 1500);
     }
 }
 
-// The link that lets someone join this game from desktop Luanti. Opening it
-// tells them which address and port to connect to, and is what gets them
-// through the proxy.
-function inviteLink(joinCode) {
-    return `${window.location.origin}${window.location.pathname}?join=${joinCode}`;
+var openCopyLabelTimer = 0;
+function setOpenCopyLabel(text) {
+    clearTimeout(openCopyLabelTimer);
+    settingsOpenCopy.innerText = text;
+    if (text != 'Copy') {
+        openCopyLabelTimer = setTimeout(() => { setOpenCopyLabel('Copy'); }, 1500);
+    }
 }
 
-function copyInviteLink() {
+function selectOpenWhere() {
+    if (settingsOpenWhere) {
+        selectText(settingsOpenWhereEl);
+    }
+}
+
+function copyOpenWhere() {
+    if (settingsOpenWhere) {
+        copyShownText(settingsOpenWhereEl, settingsOpenWhere, setOpenCopyLabel);
+    }
+}
+
+// Asks the proxy to open this game to the internet, so that desktop Luanti
+// players anywhere can join it. Once it answers, the button gives way to
+// where they connect.
+function openToInternet() {
     const joinCode = settingsJoinCode;
-    if (!joinCode) {
+    if (!joinCode || settingsOpening || !mtLauncher) {
         return;
     }
-    const copied = () => { setInviteLabel('Copied'); };
-    const failed = () => { setInviteLabel('Failed'); };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(inviteLink(joinCode)).then(copied, failed);
-        return;
-    }
-    // No clipboard API (it needs a secure context), so fall back to copying
-    // the document selection, which means putting the link in the document.
-    const holder = document.createElement('span');
-    holder.style.position = 'fixed';
-    holder.style.opacity = '0';
-    holder.innerText = inviteLink(joinCode);
-    document.body.appendChild(holder);
-    try {
-        const range = document.createRange();
-        range.selectNodeContents(holder);
-        const selection = window.getSelection();
-        selection.removeAllRanges();
-        selection.addRange(range);
-        document.execCommand('copy') ? copied() : failed();
-        selection.removeAllRanges();
-    } catch (err) {
-        failed();
-    } finally {
-        holder.remove();
-    }
-}
-
-// Where a desktop player points Luanti. The port that goes with it was
-// opened by the proxy that answered the join query, so the address has to be
-// that proxy's own, which is not in general the host serving this page.
-function joinHost(proxyUrl) {
-    return new URL(proxyUrl).hostname;
-}
-
-// Asks the proxy where an invite link leads.
-//
-// The answer is only half of what this does: it also tells the proxy that
-// this browser's address is the one allowed to use that port, which is what
-// lets desktop Luanti through. Resolves with {port, address}: the port is
-// the proxy's own, for desktop Luanti, and the address is the host's on the
-// virtual network, which is what another browser connects to instead. A
-// proxy too old to name the address leaves it empty.
-function queryJoinCode(proxyUrl, joinCode) {
-    return new Promise((resolve, reject) => {
-        if (!/^[0-9a-f]{16}$/.test(joinCode)) {
-            reject(new Error("That invite link is malformed."));
-            return;
+    settingsOpening = true;
+    setOpenLabel('Opening...');
+    syncOpenState();
+    const done = (where, err) => {
+        settingsOpening = false;
+        if (err) {
+            consolePrint(`Could not open the game to the internet: ${err.message}`);
+            setOpenLabel('Failed');
+        } else {
+            setOpenLabel(OPEN_LABEL);
+            // The address may have changed while the proxy was answering, and
+            // the port would have gone with the old one.
+            if (joinCode == settingsJoinCode) {
+                settingsOpenWhere = where;
+            }
         }
+        syncOpenState();
+    };
+    requestOpen(mtLauncher.proxyUrl, joinCode).then(
+        (where) => { done(where, null); },
+        (err) => { done(null, err); });
+}
+
+// How long to wait for the proxy to answer OPEN.
+const OPEN_TIMEOUT_MS = 10000;
+
+// Asks the proxy to open the game the join code belongs to on a UDP port
+// anyone can reach. Resolves with "host:port", which is what desktop Luanti
+// connects to. Asking again for the same join code gives the same port.
+function requestOpen(proxyUrl, joinCode) {
+    return new Promise((resolve, reject) => {
         const ws = new WebSocket(proxyUrl);
         let settled = false;
+        const timer = setTimeout(() => {
+            settle(null, new Error("The proxy did not answer."));
+        }, OPEN_TIMEOUT_MS);
         const settle = (where, err) => {
             if (settled) {
                 return;
             }
             settled = true;
+            clearTimeout(timer);
             ws.onopen = ws.onerror = ws.onclose = ws.onmessage = null;
             ws.close();
             if (err) {
@@ -1120,21 +1199,22 @@ function queryJoinCode(proxyUrl, joinCode) {
                 resolve(where);
             }
         };
-        ws.onopen = () => { ws.send('JOIN ' + joinCode); };
-        ws.onerror = () => { settle(null, new Error("Could not reach the server.")); };
-        ws.onclose = () => { settle(null, new Error("The server closed before answering.")); };
+        ws.onopen = () => { ws.send('OPEN ' + joinCode); };
+        ws.onerror = () => { settle(null, new Error("Could not reach the proxy.")); };
+        ws.onclose = () => { settle(null, new Error("The proxy closed before answering.")); };
         ws.onmessage = (e) => {
             const parts = (typeof e.data === 'string') ? e.data.split(' ') : [];
-            if (parts.length >= 3 && parts[0] === 'JOIN' && parts[1] === 'OK') {
-                const port = Number(parts[2]);
-                if (Number.isInteger(port) && port > 0 && port < 65536) {
-                    settle({port: port, address: parts[3] || ''}, null);
+            if (parts.length == 4 && parts[0] === 'OPEN' && parts[1] === 'OK') {
+                const host = parts[2];
+                const port = Number(parts[3]);
+                if (host && Number.isInteger(port) && port > 0 && port < 65536) {
+                    // An IPv6 literal is bracketed, so the port stays apart.
+                    const shown = host.includes(':') ? `[${host}]` : host;
+                    settle(`${shown}:${port}`, null);
                     return;
                 }
             }
-            // The usual reason: the host closed their game, so the invite
-            // went with it.
-            settle(null, new Error("That invite is no longer valid. Ask for a new link."));
+            settle(null, new Error("The proxy refused."));
         };
     });
 }

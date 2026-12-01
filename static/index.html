@@ -6,13 +6,6 @@
     <title>Luanti for the Web</title>
   </head>
   <body style="background-color: black">
-    <div id="join_form" class="console" style="color: white; display: none;">
-      <hr>
-      <b style="font-size: 20pt;">Join a Game from Native Luanti</b>
-      <br/>
-      <div id="join_status" style="margin-top: 1em; font-size: 14pt;"></div>
-      <hr>
-    </div>
     <script type="text/javascript" src="%__RELEASE_UUID__%/launcher.js"></script>
     <script type="text/javascript">
 
@@ -20,23 +13,6 @@
       // WT is preferred, with fallback to WS on connect failure
       const PROXY_WT = "https://luanti.dustlabs.io:7770/";
       const PROXY_WS = "wss://luanti.dustlabs.io:7777/";
-
-      // Someone who followed an invite link is only told where to point
-      // desktop Luanti, so the launcher and its wasm are never loaded here.
-      function showJoinPage(joinCode) {
-          const joinForm = document.getElementById('join_form');
-          joinForm.style.display = 'block';
-          const joinStatus = document.getElementById('join_status');
-          joinStatus.innerText = 'Contacting the server...';
-          queryJoinCode(PROXY_WS, joinCode).then((where) => {
-              joinStatus.innerText =
-                  `You may now connect to: ${joinHost(PROXY_WS)} port ${where.port} in Luanti. ` +
-                  `If you don't have an account on the server, be sure to ` +
-                  `register first.`;
-          }, (err) => {
-              joinStatus.innerText = err.message;
-          });
-      }
 
       function printFatal(message) {
           consolePrint("**************** FATAL ERROR ******************");
@@ -126,12 +102,7 @@
           mtl.launch(args);
       }
 
-      const joinCode = new URLSearchParams(window.location.search).get('join');
-      if (joinCode) {
-          showJoinPage(joinCode);
-      } else {
-          startLuanti();
-      }
+      startLuanti();
     </script>
   </body>
 </html>
