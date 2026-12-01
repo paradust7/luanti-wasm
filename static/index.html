@@ -11,12 +11,19 @@
 
       // The regional proxies. Each speaks both WebTransport and WebSocket.
       // WT is preferred, with fallback to WS on connect failure.
+      //
+      // The IP addresses are needed so that the client can detect when it is
+      // connecting to a UDP port on a proxy. In this case, instead of
+      // making an indirect connection (proxy to proxy), the connection is
+      // made directly to the target proxy using the DIAL command.
+      //
+      // The IP and hostnames must stay in sync.
       const PROXY_REGIONS = [
-          ['na.dustlabs.io', 'North America (Dallas)'],
-          ['sa.dustlabs.io', 'South America (Sao Paulo)'],
-          ['eu.dustlabs.io', 'Europe (Frankfurt)'],
-          ['as.dustlabs.io', 'Asia (Singapore)'],
-          ['oc.dustlabs.io', 'Australia (Melbourne)'],
+          ['na.dustlabs.io', 'North America (Dallas)', ['155.138.243.195']],
+          ['sa.dustlabs.io', 'South America (Sao Paulo)', ['216.238.102.62']],
+          ['eu.dustlabs.io', 'Europe (Frankfurt)', ['95.179.241.42']],
+          ['as.dustlabs.io', 'Asia (Singapore)', ['45.76.150.239']],
+          ['oc.dustlabs.io', 'Australia (Melbourne)', ['67.219.103.159']],
       ];
 
       // Used when no proxy answers in time.
@@ -242,6 +249,10 @@
           // Launching waits for the proxy probe started at the top of the
           // page. The launcher's own loading (the wasm module, the base and
           // certs packs) is already under way meanwhile.
+          mtl.setPeers(PROXY_REGIONS.map(([host, region, ips]) => {
+              const [ws, wt] = proxyUrls(host);
+              return {ws, wt, ips};
+          }));
           proxyChoice.then(([wsUrl, wtUrl]) => {
               mtl.setProxy(wsUrl, wtUrl);
               mtl.launch(args);

@@ -88,7 +88,7 @@ canvas.emscripten {
 
 #settings_menu {
   margin-top: 4px;
-  /* Wide enough for a full fd00:: address on one line */
+  /* Wide enough for a typical host:port on one line */
   width: 240px;
   box-sizing: border-box;
   padding: 8px;
@@ -106,45 +106,6 @@ canvas.emscripten {
 
 #settings_exit {
   margin-bottom: 6px;
-}
-
-#settings_address_label {
-  margin-top: 10px;
-  font-weight: bold;
-  text-align: center;
-}
-
-#settings_address {
-  display: block;
-  margin-top: 4px;
-  text-align: center;
-  color: black;
-  font-family: 'Lucida Console', Monaco, monospace;
-  /* Addresses are IPv6 literals. Wrap rather than clip, so the whole of one
-     is always readable even if the font is wider than expected. */
-  word-break: break-all;
-  /* A single click takes the whole address, not a word of it */
-  user-select: all;
-  -webkit-user-select: all;
-  cursor: text;
-}
-
-#settings_address.unassigned {
-  color: #888888;
-  font-family: arial;
-  font-style: italic;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: default;
-}
-
-#settings_address_copy {
-  display: block;
-  margin: 6px auto 0;
-  /* Fixed, so the button does not resize as its label changes */
-  min-width: 62px;
-  padding: 4px 8px;
-  cursor: pointer;
 }
 
 #settings_open {
@@ -298,10 +259,7 @@ const rtHTML = `
     <div id="settings_menu" style="display: none">
       <button id="settings_exit" onclick="exitLuanti()" title="Shut the game down, as Ctrl-C would">Exit Luanti</button>
       <button id="settings_console_toggle" onclick="consoleToggle()">Show Console</button>
-      <div id="settings_address_label">Virtual IP Address</div>
-      <span id="settings_address" onclick="selectAddress()"></span>
-      <button id="settings_address_copy" onclick="copyAddress()">Copy</button>
-      <button id="settings_open" onclick="openToInternet()" title="Let desktop Luanti players anywhere join this game">Open to Internet</button>
+      <button id="settings_open" onclick="openToInternet()" title="Let Luanti players anywhere, in a browser or on desktop/mobile, join this game">Open to Internet</button>
       <div id="settings_open_info" style="display: none">
         <div id="settings_open_label">Open to Internet:</div>
         <span id="settings_open_where" onclick="selectOpenWhere()"></span>
@@ -335,8 +293,6 @@ var settingsButton;
 var settingsMenu;
 var settingsExit;
 var settingsConsoleToggle;
-var settingsAddress;
-var settingsAddressCopy;
 var settingsOpen;
 var settingsOpenInfo;
 var settingsOpenWhereEl;
@@ -377,8 +333,6 @@ function activateBody() {
     settingsMenu = document.getElementById('settings_menu');
     settingsExit = document.getElementById('settings_exit');
     settingsConsoleToggle = document.getElementById('settings_console_toggle');
-    settingsAddress = document.getElementById('settings_address');
-    settingsAddressCopy = document.getElementById('settings_address_copy');
     settingsOpen = document.getElementById('settings_open');
     settingsOpenInfo = document.getElementById('settings_open_info');
     settingsOpenWhereEl = document.getElementById('settings_open_where');
@@ -504,7 +458,7 @@ var irrlicht_set_clipboard;
 var irrlicht_paste;
 var emsocket_init;
 var emsocket_set_proxy;
-var emsocket_get_address;
+var emsocket_set_peers;
 var emsocket_get_joincode;
 
 // Called when the wasm module is ready
@@ -520,7 +474,7 @@ function emloop_ready() {
     irrlicht_paste = Module.cwrap("irrlicht_paste", null, []);
     emsocket_init = Module.cwrap("emsocket_init", null, []);
     emsocket_set_proxy = Module.cwrap("emsocket_set_proxy", null, ["number", "number"]);
-    emsocket_get_address = Module.cwrap("emsocket_get_address", "number", ["number", "number"]);
+    emsocket_set_peers = Module.cwrap("emsocket_set_peers", null, ["number"]);
     emsocket_get_joincode = Module.cwrap("emsocket_get_joincode", "number", ["number", "number"]);
     mtScheduler.setCondition("wasmReady");
 }
@@ -904,8 +858,8 @@ function fitTerminal() {
 }
 
 // The settings menu hangs off the gear button in the top right corner.
-// It holds the console toggle and the address other players use to reach
-// this instance.
+// It holds the console toggle, and the button that opens this game to other
+// players, with where they connect once it is open.
 
 function syncConsoleState() {
     const shown = consoleShown();
@@ -971,7 +925,7 @@ function settingsShow() {
     settingsButton.setAttribute('aria-expanded', 'true');
     syncConsoleState();
     syncExitState();
-    refreshAddress();
+    refreshOpenState();
 }
 
 function settingsHide() {
@@ -979,35 +933,18 @@ function settingsHide() {
     settingsButton.setAttribute('aria-expanded', 'false');
 }
 
-// Room for any address the proxy hands out, which are far shorter than this.
-const ADDRESS_BUF_SIZE = 256;
-
 // A join code is 16 hex characters. This leaves room to spare.
 const JOINCODE_BUF_SIZE = 64;
 
-// Set once emsocket_init() has started the I/O thread. Asking for the address
-// before that would block the browser thread on a reply that never comes.
+// Set once emsocket_init() has started the I/O thread. Asking for the join
+// code before that would block the browser thread on a reply that never
+// comes.
 var emsocketStarted = false;
 
-// The address is assigned by the proxy, is empty until the proxy answers, and
-// can change afterwards, so it is read afresh every time the menu opens.
-function readAddress() {
-    if (!emsocketStarted || !emsocket_get_address || mtExited) {
-        return '';
-    }
-    const buf = _malloc(ADDRESS_BUF_SIZE);
-    try {
-        if (emsocket_get_address(buf, ADDRESS_BUF_SIZE) != 0) {
-            return '';
-        }
-        return UTF8ToString(buf);
-    } finally {
-        _free(buf);
-    }
-}
-
-// The join code that goes with the address, issued by the proxy at the same
-// time. Empty until the proxy answers.
+// The join code the proxy issued this instance, along with its address on
+// the proxy's network. Empty until the proxy answers. It changes if the
+// proxy hands out a new address (after a restart, say), so it is read afresh
+// every time the menu opens.
 function readJoinCode() {
     if (!emsocketStarted || !emsocket_get_joincode || mtExited) {
         return '';
@@ -1023,15 +960,11 @@ function readJoinCode() {
     }
 }
 
-// What readAddress() last returned, kept so the copy button does not have to
-// parse it back out of the element.
-var settingsAddressText = '';
-
 // What readJoinCode() last returned. It is never shown: it is what asks the
 // proxy to open this game to the internet.
 var settingsJoinCode = '';
 
-// Where desktop Luanti connects once this game has been opened to the
+// Where other players connect once this game has been opened to the
 // internet, as "host:port". Empty until then. The port belongs to the
 // assignment the join code came with, so it goes when the join code changes.
 var settingsOpenWhere = '';
@@ -1039,25 +972,14 @@ var settingsOpenWhere = '';
 // True while the proxy is being asked to open the game.
 var settingsOpening = false;
 
-function refreshAddress() {
-    const previous = settingsAddressText;
-    settingsAddressText = readAddress();
-    settingsAddress.innerText = settingsAddressText || 'Not assigned yet';
-    settingsAddress.classList.toggle('unassigned', settingsAddressText == '');
-    settingsAddressCopy.disabled = (settingsAddressText == '');
-    setCopyLabel('Copy');
-    // The join code is issued with the address and changes only when it
-    // does. Reading it costs a round trip to the I/O thread, so the menu
-    // does not pay for one every time it opens.
-    if (settingsAddressText != previous || settingsJoinCode == '') {
-        const joinCode = settingsAddressText ? readJoinCode() : '';
-        if (joinCode != settingsJoinCode) {
-            settingsJoinCode = joinCode;
-            settingsOpenWhere = '';
-            // A new address means a new port, if any, with no requests,
-            // accepts or blocks carried over.
-            joinWatchStop();
-        }
+function refreshOpenState() {
+    const joinCode = readJoinCode();
+    if (joinCode != settingsJoinCode) {
+        settingsJoinCode = joinCode;
+        settingsOpenWhere = '';
+        // A new join code comes with a new assignment, and so a new port, if
+        // any, with no requests, accepts or blocks carried over.
+        joinWatchStop();
     }
     if (!settingsOpening) {
         setOpenLabel(OPEN_LABEL);
@@ -1067,7 +989,7 @@ function refreshAddress() {
 }
 
 // Shows either the button that opens the game to the internet, or, once it
-// is open, where desktop players connect.
+// is open, where other players connect.
 function syncOpenState() {
     const open = (settingsOpenWhere != '');
     settingsOpen.style.display = open ? 'none' : 'block';
@@ -1107,27 +1029,6 @@ function copyShownText(element, text, setLabel) {
     }
 }
 
-function selectAddress() {
-    if (settingsAddressText) {
-        selectText(settingsAddress);
-    }
-}
-
-var copyLabelTimer = 0;
-function setCopyLabel(text) {
-    clearTimeout(copyLabelTimer);
-    settingsAddressCopy.innerText = text;
-    if (text != 'Copy') {
-        copyLabelTimer = setTimeout(() => { setCopyLabel('Copy'); }, 1500);
-    }
-}
-
-function copyAddress() {
-    if (settingsAddressText) {
-        copyShownText(settingsAddress, settingsAddressText, setCopyLabel);
-    }
-}
-
 const OPEN_LABEL = 'Open to Internet';
 
 var openLabelTimer = 0;
@@ -1160,7 +1061,7 @@ function copyOpenWhere() {
     }
 }
 
-// Asks the proxy to open this game to the internet, so that desktop Luanti
+// Asks the proxy to open this game to the internet, so that Luanti
 // players anywhere can join it. Once it answers, the button gives way to
 // where they connect.
 function openToInternet() {
@@ -1197,7 +1098,7 @@ function openToInternet() {
 const OPEN_TIMEOUT_MS = 10000;
 
 // Asks the proxy to open the game the join code belongs to on a UDP port
-// anyone can reach. Resolves with "host:port", which is what desktop Luanti
+// anyone can reach. Resolves with "host:port", which is what Luanti
 // connects to. Asking again for the same join code gives the same port.
 function requestOpen(proxyUrl, joinCode) {
     return new Promise((resolve, reject) => {
@@ -2404,6 +2305,8 @@ class LuantiLauncher {
         this.addedPacks = new Set();
         this.proxyUrl = "wss://luanti.dustlabs.io:7777/";
         this.proxyWtUrl = "https://luanti.dustlabs.io:7770/";
+        // See setPeers().
+        this.proxyPeers = [];
         this.conf = new Map();
         this.confOverrides = new Map();
         // 'memory' | 'opfs' | 'volume'. See setStorage().
@@ -2543,6 +2446,15 @@ class LuantiLauncher {
     setProxy(url, wtUrl) {
         this.proxyUrl = url;
         this.proxyWtUrl = wtUrl || "";
+    }
+
+    // The proxies a game can be opened to the internet on, as an array of
+    // {ws, wt, ips}: each one's WebSocket URL, WebTransport URL, and IP
+    // addresses. Joining a game open on one of them connects to it directly,
+    // whichever proxy was given to setProxy(), so that the host sees where
+    // the player really is.
+    setPeers(peers) {
+        this.proxyPeers = peers;
     }
 
     // Set a key/value pair in minetest.conf
@@ -2747,6 +2659,9 @@ class LuantiLauncher {
         emsocket_set_proxy(proxyBuf, proxyWtBuf);
         _free(proxyBuf);
         _free(proxyWtBuf);
+        const peersBuf = stringToNewUTF8(JSON.stringify(this.proxyPeers));
+        emsocket_set_peers(peersBuf);
+        _free(peersBuf);
     }
 }
 
