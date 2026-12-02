@@ -189,18 +189,95 @@ canvas.emscripten {
 }
 
 /* "Are you sure you want to quit Luanti?" */
-#settings_page_exit {
+#settings_page_exit, #settings_reset_ask, #settings_reset_again {
   margin-top: 10px;
 }
 
-#settings_exit_buttons {
+/* What the browser says the site uses, over the table */
+#settings_disk_estimate {
+  margin-top: 6px;
+  color: #555555;
+}
+
+#settings_disk_table {
+  width: 100%;
+  font: inherit;
+  margin-top: 8px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+#settings_disk_table td {
+  padding: 2px 0;
+  vertical-align: top;
+  /* A long game or world name wraps rather than widening the menu */
+  overflow-wrap: anywhere;
+}
+
+#settings_disk_table td.size {
+  padding-left: 8px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+#settings_disk_table tr.heading td {
+  padding-top: 6px;
+  font-weight: bold;
+}
+
+#settings_disk_table tr.item td:first-child {
+  padding-left: 10px;
+}
+
+#settings_disk_table tr.total td {
+  padding-top: 4px;
+  border-top: 1px solid #cccccc;
+  font-weight: bold;
+}
+
+#settings_disk_table .pending {
+  color: #777777;
+}
+
+/* DELETE ALL DATA */
+#settings_reset_button {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 0;
+  border: 1px solid #7f1c1c;
+  border-radius: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: #c23434;
+  color: white;
+  font-weight: bold;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+}
+
+#settings_reset_button:hover:not(:disabled) {
+  background-color: #a82c2c;
+}
+
+#settings_reset_button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.settings_warning {
+  color: #a12a2a;
+  font-weight: bold;
+}
+
+.settings_confirm_buttons {
   display: flex;
   justify-content: center;
   gap: 10px;
   margin-top: 8px;
 }
 
-#settings_exit_buttons button {
+.settings_confirm_buttons button {
   min-width: 62px;
   padding: 4px 8px;
   cursor: pointer;
@@ -420,6 +497,14 @@ const rtHTML = `
             <path d="M4 17v3h16v-3"/>
           </svg>
         </button>
+        <button id="settings_tab_disk" class="settings_icon" role="tab" aria-selected="false" onclick="settingsSelectTab('disk')" title="Disk usage" aria-label="Disk usage">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="13" width="20" height="8" rx="2"/>
+            <path d="M2 15 5.5 5.2A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.2L22 15"/>
+            <line x1="6" y1="17" x2="6.01" y2="17"/>
+            <line x1="10" y1="17" x2="10.01" y2="17"/>
+          </svg>
+        </button>
         <button id="settings_tab_exit" class="settings_icon" role="tab" aria-selected="false" onclick="settingsSelectTab('exit')" title="Quit Luanti" aria-label="Quit Luanti">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 2v10"/>
@@ -452,9 +537,29 @@ const rtHTML = `
       </div>
       <div id="settings_page_exit" class="settings_page" role="tabpanel" style="display: none">
         <div>Are you sure you want to quit Luanti?</div>
-        <div id="settings_exit_buttons">
+        <div class="settings_confirm_buttons">
           <button onclick="exitLuanti()">YES</button>
-          <button onclick="exitLuantiCancel()">NO</button>
+          <button onclick="settingsConfirmCancel()">NO</button>
+        </div>
+      </div>
+      <div id="settings_page_disk" class="settings_page" role="tabpanel" style="display: none">
+        <div class="settings_section_label">Disk Usage</div>
+        <div id="settings_disk_estimate"></div>
+        <table id="settings_disk_table"></table>
+        <button id="settings_reset_button" onclick="factoryResetStart()" disabled>DELETE ALL DATA</button>
+        <div id="settings_reset_ask" style="display: none">
+          <div class="settings_warning">WARNING! This will reset all data in the browser, delete all worlds, and uninstall all games. Are you sure you want to do this?</div>
+          <div class="settings_confirm_buttons">
+            <button id="settings_reset_yes" onclick="factoryResetAsk()">YES</button>
+            <button onclick="factoryResetCancel()">NO</button>
+          </div>
+        </div>
+        <div id="settings_reset_again" style="display: none">
+          <div class="settings_warning">This cannot be undone. Are you absolutely sure?</div>
+          <div class="settings_confirm_buttons">
+            <button onclick="factoryReset()">YES</button>
+            <button onclick="factoryResetCancel()">NO</button>
+          </div>
         </div>
       </div>
     </div>
@@ -656,6 +761,7 @@ var emloop_request_exit;
 var emloop_terminal_input;
 var emloop_list_worlds;
 var emloop_zip_world;
+var emloop_disk_usage;
 var irrlicht_resize;
 var irrlicht_set_clipboard;
 var irrlicht_paste;
@@ -674,6 +780,7 @@ function emloop_ready() {
     emloop_terminal_input = Module.cwrap("emloop_terminal_input", null, ["number", "number"]);
     emloop_list_worlds = Module.cwrap("emloop_list_worlds", null, []);
     emloop_zip_world = Module.cwrap("emloop_zip_world", null, ["number", "string"]);
+    emloop_disk_usage = Module.cwrap("emloop_disk_usage", null, ["number"]);
     irrlicht_resize = Module.cwrap("irrlicht_resize", null, ["number", "number"]);
     irrlicht_set_clipboard = Module.cwrap("irrlicht_set_clipboard", null, ["number"]);
     irrlicht_paste = Module.cwrap("irrlicht_paste", null, []);
@@ -768,6 +875,11 @@ function emloop_storage_error(message) {
     mtExited = true;
     syncExitState();
     consolePrint(message);
+    if (factoryResetting) {
+        // Shut down all the same, and everything is about to go anyway.
+        setTimeout(factoryResetWipe, 0);
+        return;
+    }
     alert(message);
 }
 
@@ -799,7 +911,11 @@ function emloop_exited(status) {
     mtExited = true;
     syncExitState();
     showTerminal();
-    if (mtLauncher && mtLauncher.onexit) {
+    if (factoryResetting) {
+        // After this returns, once the module's threads have gone and let go
+        // of what they had open.
+        setTimeout(factoryResetWipe, 0);
+    } else if (mtLauncher && mtLauncher.onexit) {
         mtLauncher.onexit(status);
     }
 }
@@ -1080,14 +1196,22 @@ function syncConsoleState() {
     }
 }
 
-const SETTINGS_TABS = ['open', 'download', 'exit'];
+const SETTINGS_TABS = ['open', 'download', 'disk', 'exit'];
+
+// The tabs that only ask a question, and so are never come back to when the
+// menu is reopened.
+const SETTINGS_CONFIRM_TABS = ['exit'];
 
 // The tab the menu shows. It comes back to the same one when reopened, except
 // that the quit question is never left waiting.
 var settingsTab = 'open';
 
-// What NO on the quit question goes back to.
-var settingsTabBeforeExit = 'open';
+// What NO on a question goes back to.
+var settingsTabBeforeConfirm = 'open';
+
+// How far DELETE ALL DATA has got: 0 not pressed, 1 asked once, 2 asked twice.
+// Back to 0 whenever the disk tab is left or the menu is closed.
+var factoryResetStage = 0;
 
 function exitAvailable() {
     return !!emloop_request_exit && !mtExited;
@@ -1116,6 +1240,7 @@ function syncTabs() {
         settingsTabButtons[tab].setAttribute('aria-selected', selected ? 'true' : 'false');
         settingsPages[tab].style.display = selected ? 'block' : 'none';
     }
+    syncFactoryReset();
     renderWorlds();
 }
 
@@ -1123,12 +1248,16 @@ function settingsSelectTab(tab) {
     if (!tabAvailable(tab)) {
         return;
     }
-    if (tab == 'exit' && settingsTab != 'exit') {
-        settingsTabBeforeExit = settingsTab;
+    if (SETTINGS_CONFIRM_TABS.includes(tab) &&
+            !SETTINGS_CONFIRM_TABS.includes(settingsTab)) {
+        settingsTabBeforeConfirm = settingsTab;
     }
     settingsTab = tab;
     if (tab == 'download') {
         listWorlds();
+    }
+    if (tab == 'disk') {
+        diskUsageRefresh();
     }
     syncTabs();
 }
@@ -1139,8 +1268,9 @@ function syncExitState() {
     syncDownloadState();
 }
 
-function exitLuantiCancel() {
-    settingsSelectTab(settingsTabBeforeExit);
+// NO, to any question.
+function settingsConfirmCancel() {
+    settingsSelectTab(settingsTabBeforeConfirm);
 }
 
 // Shut the run down the way Ctrl-C would. main() returns once the game notices,
@@ -1152,6 +1282,416 @@ function exitLuanti() {
     }
     settingsHide();
     emloop_request_exit();
+}
+
+// Factory reset (DELETE ALL DATA, on the disk tab) deletes everything this
+// site keeps in OPFS: the volume (luanti.vol and its journal) in 'volume'
+// mode, the /luanti tree in 'opfs' mode, and anything else there. It asks
+// twice, shuts Luanti down, and once
+// main() has returned and the module's threads are gone, empties OPFS from
+// here. Nothing is left for the game to run on, so the page ends there.
+
+// Set once the reset has been confirmed. From then on, exiting leads to the
+// wipe instead of the usual "Luanti has exited".
+var factoryResetting = false;
+
+// Only the persistent modes have anything to reset. Not while storage is
+// still being set up (the module could be opening the very files to be
+// deleted), and still possible once Luanti has exited.
+function factoryResetAvailable() {
+    if (!mtLauncher || factoryResetting) {
+        return false;
+    }
+    const mode = mtLauncher.storageMode;
+    if (mode != 'opfs' && mode != 'volume') {
+        return false;
+    }
+    return mtExited || (worldsFsReady && exitAvailable());
+}
+
+// Shows the questions as far as they have got.
+function syncFactoryReset() {
+    const button = document.getElementById('settings_reset_button');
+    if (!button) {
+        return;
+    }
+    if (settingsTab != 'disk' || !factoryResetAvailable()) {
+        factoryResetStage = 0;
+    }
+    button.disabled = !factoryResetAvailable() || factoryResetStage > 0;
+    document.getElementById('settings_reset_ask').style.display =
+        factoryResetStage >= 1 ? 'block' : 'none';
+    document.getElementById('settings_reset_yes').disabled = (factoryResetStage >= 2);
+    document.getElementById('settings_reset_again').style.display =
+        factoryResetStage >= 2 ? 'block' : 'none';
+}
+
+// DELETE ALL DATA: ask.
+function factoryResetStart() {
+    factoryResetStage = 1;
+    syncFactoryReset();
+}
+
+// The first YES: ask again.
+function factoryResetAsk() {
+    if (factoryResetStage == 1) {
+        factoryResetStage = 2;
+    }
+    syncFactoryReset();
+}
+
+// NO, to either question.
+function factoryResetCancel() {
+    factoryResetStage = 0;
+    syncFactoryReset();
+}
+
+// The second YES.
+function factoryReset() {
+    if (!factoryResetAvailable() || factoryResetStage != 2) {
+        syncFactoryReset();
+        return;
+    }
+    factoryResetting = true;
+    factoryResetStage = 0;
+    settingsHide();
+    syncTabs();
+    if (mtExited) {
+        factoryResetWipe();
+        return;
+    }
+    consolePrint('Factory reset: shutting Luanti down...');
+    // Continues in emloop_exited().
+    emloop_request_exit();
+}
+
+// How long to keep retrying while a file is still held open. Ending a worker
+// lets go of its handles, but not straight away.
+const FACTORY_RESET_RETRY_MS = 10000;
+
+async function factoryResetWipe() {
+    // Nothing holding a file open may be left: the volume's device worker in
+    // 'volume' mode, the window lock in 'opfs' mode.
+    if (mtLauncher.volumeWorker) {
+        mtLauncher.volumeWorker.terminate();
+        mtLauncher.volumeWorker = null;
+    }
+    mtLauncher.releaseStorageLock();
+    document.getElementById('luanti_restart_panel')?.remove();
+    settingsPanel.style.display = 'none';
+    consolePrint('Factory reset: deleting all data...');
+    try {
+        await wipeOpfs();
+    } catch (err) {
+        consolePrint(`Factory reset failed: ${err.message}`);
+        showExitPanel('Factory reset failed',
+            `${err.message}. Close any other tabs running Luanti, then ` +
+            'reload this page and try again.', false);
+        return;
+    }
+    consolePrint('Factory reset: done. Luanti has been uninstalled.');
+    showExitPanel('Luanti has been uninstalled', '', false);
+}
+
+// Deletes every entry at the top of OPFS, and everything under it.
+async function wipeOpfs() {
+    const root = await navigator.storage.getDirectory();
+    const deadline = performance.now() + FACTORY_RESET_RETRY_MS;
+    const names = [];
+    for await (const name of root.keys()) {
+        names.push(name);
+    }
+    for (const name of names) {
+        for (;;) {
+            try {
+                await root.removeEntry(name, { recursive: true });
+                break;
+            } catch (err) {
+                if (err.name == 'NotFoundError') {
+                    break;
+                }
+                const held = (err.name == 'NoModificationAllowedError' ||
+                              err.name == 'InvalidModificationError' ||
+                              err.name == 'InvalidStateError');
+                if (!held || performance.now() > deadline) {
+                    throw new Error(`Could not delete ${name}: ${err.message}`);
+                }
+                await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+        }
+    }
+}
+
+// The disk tab shows how much space the site takes. Three answers come in,
+// each in its own time, and each figure shows "Calculating..." until the
+// answers it depends on are in:
+//
+// - What the browser says the site uses, out of its quota
+//   (navigator.storage.estimate()). This counts more than OPFS, and browsers
+//   round it, so it is shown on its own, over the table.
+//
+// - What OPFS actually holds, by walking it from the top and adding up file
+//   sizes. A file with a sync access handle open on it cannot be read from
+//   here (the volume's files, always, while the module has them open), so
+//   those are left to the module.
+//
+// - From the module, while it runs: what each game and world takes, the whole
+//   of /luanti, and in 'volume' mode the size of the volume's files.
+//
+// The table lists each game and world, then whatever else of Luanti's own
+// storage is left over (settings, the cache, mods, and in 'volume' mode the
+// database's own overhead), then "Unknown" for everything in OPFS outside
+// Luanti's storage: in 'volume' mode anything but the volume's files (an old
+// /luanti among them), in 'opfs' mode anything outside /luanti (an old
+// luanti.vol among them), and in 'memory' mode, all of it.
+
+// The volume's files, at the top of OPFS. See volworker.js.
+const VOLUME_FILES = ['luanti.vol', 'luanti.vol-journal'];
+
+// The folder at the top of OPFS that 'opfs' mode keeps /luanti in.
+const OPFS_LUANTI_DIR = 'luanti';
+
+// Marks an answer not in yet.
+const PENDING = undefined;
+
+// The answers for the disk tab, the last time it was asked. `id` tells a
+// stale answer from the module apart from the latest one.
+var diskUsage = null;
+var diskUsageNextId = 1;
+
+function diskUsageRefresh() {
+    const id = diskUsageNextId++;
+    const usage = { id, estimate: PENDING, walk: PENDING, module: PENDING };
+    diskUsage = usage;
+
+    const settle = (key, value) => {
+        if (diskUsage === usage) {
+            usage[key] = value;
+            renderDiskUsage();
+        }
+    };
+    if (navigator.storage && navigator.storage.estimate) {
+        navigator.storage.estimate().then(
+            (e) => settle('estimate', e),
+            () => settle('estimate', null));
+    } else {
+        usage.estimate = null;
+    }
+    walkOpfs().then(
+        (walk) => settle('walk', walk),
+        (err) => {
+            consolePrint(`Disk usage: could not walk OPFS: ${err.message}`);
+            settle('walk', null);
+        });
+    // Only what is on disk counts, so not the games and worlds of a run that
+    // keeps them in memory.
+    const persistent = mtLauncher && mtLauncher.storageMode != 'memory';
+    if (persistent && worldsAvailable() && emloop_disk_usage) {
+        emloop_disk_usage(id);
+    } else {
+        usage.module = null;
+    }
+    renderDiskUsage();
+}
+
+// Called by the wasm module with the answer to emloop_disk_usage().
+function emloop_disk_usage_done(id, json) {
+    if (!diskUsage || diskUsage.id != id) {
+        return;
+    }
+    try {
+        diskUsage.module = JSON.parse(json);
+    } catch (err) {
+        consolePrint(`Disk usage: bad answer from the module: ${err.message}`);
+        diskUsage.module = null;
+    }
+    renderDiskUsage();
+}
+
+// Adds up OPFS in three parts: the volume's files, the 'opfs' mode folder,
+// and everything else. Each part is { bytes, unread }, where `unread` counts
+// the files whose size could not be had (held open, most likely).
+async function walkOpfs() {
+    const parts = {
+        volume: { bytes: 0, unread: 0 },
+        luanti: { bytes: 0, unread: 0 },
+        other: { bytes: 0, unread: 0 },
+    };
+    const add = async (handle, part) => {
+        if (handle.kind == 'file') {
+            try {
+                part.bytes += (await handle.getFile()).size;
+            } catch (err) {
+                part.unread++;
+            }
+            return;
+        }
+        for await (const child of handle.values()) {
+            await add(child, part);
+        }
+    };
+    const root = await navigator.storage.getDirectory();
+    for await (const handle of root.values()) {
+        let part = parts.other;
+        if (handle.kind == 'file' && VOLUME_FILES.includes(handle.name)) {
+            part = parts.volume;
+        } else if (handle.kind == 'directory' && handle.name == OPFS_LUANTI_DIR) {
+            part = parts.luanti;
+        }
+        await add(handle, part);
+    }
+    return parts;
+}
+
+function formatBytes(n) {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    while (n >= 1000 && i < units.length - 1) {
+        n /= 1000;
+        i++;
+    }
+    const shown = (i == 0) ? n : (n < 10 ? n.toFixed(1) : Math.round(n));
+    return `${shown} ${units[i]}`;
+}
+
+// A size for the table: a number of bytes; { bytes, atLeast } when some files
+// could not be counted; PENDING; or null when there is no way to know.
+function sizeText(size) {
+    if (size === PENDING) {
+        return 'Calculating...';
+    }
+    if (size === null) {
+        return 'Unavailable';
+    }
+    if (typeof size == 'object') {
+        return (size.atLeast ? 'at least ' : '') + formatBytes(size.bytes);
+    }
+    return formatBytes(size);
+}
+
+function bytesOf(size) {
+    return (typeof size == 'object') ? size.bytes : size;
+}
+
+// Adds sizes, any of which may be PENDING or null.
+function addSizes(...sizes) {
+    if (sizes.some((s) => s === PENDING)) {
+        return PENDING;
+    }
+    if (sizes.some((s) => s === null)) {
+        return null;
+    }
+    const atLeast = sizes.some((s) => typeof s == 'object' && s.atLeast);
+    const bytes = sizes.reduce((sum, s) => sum + bytesOf(s), 0);
+    return atLeast ? { bytes, atLeast } : bytes;
+}
+
+// A walked part of OPFS as a size.
+function partSize(part) {
+    return part.unread ? { bytes: part.bytes, atLeast: true } : part.bytes;
+}
+
+function renderDiskUsage() {
+    const table = document.getElementById('settings_disk_table');
+    const estimateEl = document.getElementById('settings_disk_estimate');
+    if (!table || !diskUsage) {
+        return;
+    }
+    const { estimate, walk, module } = diskUsage;
+    const mode = mtLauncher ? mtLauncher.storageMode : 'memory';
+
+    if (estimate === PENDING) {
+        estimateEl.innerText = 'Browser reports: Calculating...';
+    } else if (estimate === null || estimate.usage === undefined) {
+        estimateEl.innerText = 'Browser reports: Unavailable';
+    } else {
+        estimateEl.innerText = `Browser reports ${formatBytes(estimate.usage)} used` +
+            (estimate.quota ? ` of ${formatBytes(estimate.quota)} quota` : '');
+    }
+
+    // Luanti's own storage, and what OPFS holds outside it. The module's
+    // figure is used where there is one, since the walk cannot read a file
+    // that is held open.
+    let storage;
+    let unknown;
+    if (walk === PENDING) {
+        storage = unknown = PENDING;
+    } else if (walk === null) {
+        storage = unknown = null;
+    }
+    if (mode == 'volume') {
+        if (module && module.volume >= 0) {
+            storage = module.volume;
+        } else if (walk) {
+            storage = walk.volume.unread
+                ? (module === PENDING ? PENDING : null)
+                : walk.volume.bytes;
+        }
+        if (walk) {
+            unknown = addSizes(partSize(walk.luanti), partSize(walk.other));
+        }
+    } else if (mode == 'opfs') {
+        if (module) {
+            storage = module.total;
+        } else if (walk) {
+            storage = (walk.luanti.unread && module === PENDING)
+                ? PENDING : partSize(walk.luanti);
+        }
+        if (walk) {
+            unknown = addSizes(partSize(walk.volume), partSize(walk.other));
+        }
+    } else {
+        storage = 0;
+        if (walk) {
+            unknown = addSizes(partSize(walk.volume), partSize(walk.luanti),
+                               partSize(walk.other));
+        }
+    }
+
+    table.replaceChildren();
+    const row = (cls, label, size) => {
+        const tr = table.insertRow();
+        if (cls) {
+            tr.className = cls;
+        }
+        const name = tr.insertCell();
+        name.innerText = label;
+        const cell = tr.insertCell();
+        cell.className = 'size';
+        if (size !== '') {
+            cell.innerText = sizeText(size);
+            if (size === PENDING) {
+                cell.classList.add('pending');
+            }
+        }
+    };
+
+    if (mode != 'memory') {
+        if (module === PENDING) {
+            row('', 'Games and worlds', PENDING);
+        } else if (module) {
+            let listed = 0;
+            for (const [title, entries] of [['Games', module.games], ['Worlds', module.worlds]]) {
+                row('heading', title, '');
+                if (entries.length == 0) {
+                    row('item', 'None', '');
+                }
+                for (const [name, bytes] of entries) {
+                    row('item', name, bytes);
+                    listed += bytes;
+                }
+            }
+            // Never below nothing: in 'volume' mode the volume's files can
+            // lag behind what was just written, until the next commit.
+            const rest = (storage === PENDING || storage === null)
+                ? storage : Math.max(0, bytesOf(storage) - listed);
+            row('', 'Other Luanti files', rest);
+        } else {
+            row('', 'Luanti files', storage);
+        }
+    }
+    row('', 'Unknown', unknown);
+    row('total', 'Total', addSizes(storage, unknown));
 }
 
 // The download tab lists the worlds folder, as the module sees it; clicking one of them zips it up and downloads it. The listing and
@@ -1321,11 +1861,14 @@ function settingsToggle() {
 function settingsShow() {
     settingsMenu.style.display = 'block';
     settingsButton.setAttribute('aria-expanded', 'true');
-    if (settingsTab == 'exit') {
-        settingsTab = settingsTabBeforeExit;
+    if (SETTINGS_CONFIRM_TABS.includes(settingsTab)) {
+        settingsTab = settingsTabBeforeConfirm;
     }
     if (settingsTab == 'download') {
         listWorlds();
+    }
+    if (settingsTab == 'disk') {
+        diskUsageRefresh();
     }
     syncConsoleState();
     syncExitState();
@@ -1334,6 +1877,9 @@ function settingsShow() {
 
 function settingsHide() {
     settingsMenu.style.display = 'none';
+    // DELETE ALL DATA is never left half asked.
+    factoryResetStage = 0;
+    syncFactoryReset();
     settingsButton.setAttribute('aria-expanded', 'false');
 }
 
@@ -2442,12 +2988,18 @@ const restartCSS = `
 }
 
 #luanti_restart_panel h2 {
-  margin: 0 0 20px 0;
+  margin: 0;
   font-size: 20px;
   font-weight: bold;
 }
 
+#luanti_restart_message {
+  margin: 16px 0 0 0;
+  line-height: 1.4;
+}
+
 #luanti_restart_button {
+  margin-top: 20px;
   min-width: 200px;
   padding: 14px 24px;
   font-size: 18px;
@@ -2490,13 +3042,21 @@ const restartCSS = `
 const restartHTML = `
   <button id="luanti_restart_close" type="button" title="Close"
           aria-label="Close">&times;</button>
-  <h2 id="luanti_restart_title">Luanti has exited</h2>
+  <h2 id="luanti_restart_title"></h2>
+  <p id="luanti_restart_message"></p>
   <button id="luanti_restart_button" type="button">Restart Luanti</button>
 `;
 
 // Puts up the restart panel. Restarting reloads the page; the close button
 // just takes the panel away, leaving the terminal as it was.
 function showRestartPanel() {
+    showExitPanel('Luanti has exited', '', true);
+}
+
+// The panel shown once Luanti is over: a title, and a message if there is
+// one. With `restart`, the buttons to restart and to close it as well;
+// without, it stays up, as the page has nothing left to offer.
+function showExitPanel(title, message, restart) {
     if (document.getElementById('luanti_restart_panel')) {
         return;
     }
@@ -2512,6 +3072,15 @@ function showRestartPanel() {
     panel.setAttribute('aria-labelledby', 'luanti_restart_title');
     panel.innerHTML = restartHTML;
     document.body.appendChild(panel);
+    document.getElementById('luanti_restart_title').innerText = title;
+    const messageEl = document.getElementById('luanti_restart_message');
+    messageEl.innerText = message;
+    messageEl.style.display = message ? '' : 'none';
+    if (!restart) {
+        document.getElementById('luanti_restart_close').remove();
+        document.getElementById('luanti_restart_button').remove();
+        return;
+    }
 
     document.getElementById('luanti_restart_close')
         .addEventListener('click', () => panel.remove());
