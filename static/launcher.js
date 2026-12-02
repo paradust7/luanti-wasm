@@ -97,15 +97,48 @@ canvas.emscripten {
   color: black;
 }
 
-#settings_exit, #settings_console_toggle {
+#settings_console_toggle, #settings_download, #settings_exit {
   display: block;
   width: 100%;
   padding: 6px 0;
   cursor: pointer;
 }
 
-#settings_exit {
-  margin-bottom: 6px;
+#settings_download, #settings_exit {
+  margin-top: 10px;
+}
+
+#settings_download:disabled, #settings_exit:disabled {
+  cursor: default;
+}
+
+/* The worlds that "Download world" offers, one button each */
+#settings_worlds {
+  margin-top: 6px;
+  /* A long list scrolls rather than running off the bottom of the page */
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+#settings_worlds button {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding: 4px 6px;
+  text-align: left;
+  /* A long world name wraps rather than widening the menu */
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+#settings_worlds button:disabled {
+  cursor: default;
+}
+
+.settings_worlds_note {
+  padding: 4px 0;
+  text-align: center;
+  color: #555555;
 }
 
 #settings_open {
@@ -257,7 +290,6 @@ const rtHTML = `
       </svg>
     </button>
     <div id="settings_menu" style="display: none">
-      <button id="settings_exit" onclick="exitLuanti()" title="Shut the game down, as Ctrl-C would">Exit Luanti</button>
       <button id="settings_console_toggle" onclick="consoleToggle()">Show Console</button>
       <button id="settings_open" onclick="openToInternet()" title="Let Luanti players anywhere, in a browser or on desktop/mobile, join this game">Open to Internet</button>
       <div id="settings_open_info" style="display: none">
@@ -266,6 +298,9 @@ const rtHTML = `
         <button id="settings_open_copy" onclick="copyOpenWhere()">Copy</button>
         <button id="settings_unblock" onclick="clearBlocked()" disabled title="Let blocked players ask to join again">Clear blocked IPs</button>
       </div>
+      <button id="settings_download" onclick="downloadWorldToggle()" disabled title="Save a copy of a world as a .zip file">Download world</button>
+      <div id="settings_worlds" style="display: none"></div>
+      <button id="settings_exit" onclick="exitLuanti()" title="Shut the game down, as Ctrl-C would">Exit Luanti</button>
     </div>
   </div>
 `;
@@ -298,6 +333,8 @@ var settingsOpenInfo;
 var settingsOpenWhereEl;
 var settingsOpenCopy;
 var settingsUnblock;
+var settingsDownload;
+var settingsWorlds;
 
 function activateBody() {
     const extraCSS = document.createElement("style");
@@ -338,6 +375,8 @@ function activateBody() {
     settingsOpenWhereEl = document.getElementById('settings_open_where');
     settingsOpenCopy = document.getElementById('settings_open_copy');
     settingsUnblock = document.getElementById('settings_unblock');
+    settingsDownload = document.getElementById('settings_download');
+    settingsWorlds = document.getElementById('settings_worlds');
     setupSettingsMenu();
 
     progressBar = document.getElementById('progressbar');
@@ -453,6 +492,8 @@ var emloop_set_conf;
 var emloop_invoke_main;
 var emloop_request_exit;
 var emloop_terminal_input;
+var emloop_list_worlds;
+var emloop_zip_world;
 var irrlicht_resize;
 var irrlicht_set_clipboard;
 var irrlicht_paste;
@@ -469,6 +510,8 @@ function emloop_ready() {
     emloop_invoke_main = Module.cwrap("emloop_invoke_main", null, ["number", "number"]);
     emloop_request_exit = Module.cwrap("emloop_request_exit", null, []);
     emloop_terminal_input = Module.cwrap("emloop_terminal_input", null, ["number", "number"]);
+    emloop_list_worlds = Module.cwrap("emloop_list_worlds", null, []);
+    emloop_zip_world = Module.cwrap("emloop_zip_world", null, ["number", "string"]);
     irrlicht_resize = Module.cwrap("irrlicht_resize", null, ["number", "number"]);
     irrlicht_set_clipboard = Module.cwrap("irrlicht_set_clipboard", null, ["number"]);
     irrlicht_paste = Module.cwrap("irrlicht_paste", null, []);
@@ -530,6 +573,8 @@ function volumeWorkerFailed(addr, message) {
 // backend is persistent, meaning the tree survives a page reload.
 function emloop_fs_ready(active) {
     mtLauncher.storageActive = (active != 0);
+    worldsFsReady = true;
+    syncExitState();
     consolePrint(mtLauncher.storageActive
         ? `Persistent storage (${mtLauncher.storageMode}) is enabled`
         : "Storage is in memory; worlds will be lost when this page closes");
@@ -876,6 +921,7 @@ function syncExitState() {
     if (settingsExit) {
         settingsExit.disabled = (!emloop_request_exit || mtExited);
     }
+    syncDownloadState();
 }
 
 // Shut the run down the way Ctrl-C would. main() returns once the game notices,
@@ -886,6 +932,154 @@ function exitLuanti() {
     }
     settingsHide();
     emloop_request_exit();
+}
+
+// "Download world" lists the worlds folder, as the module sees it, under the
+// button; clicking one of them zips it up and downloads it. The listing and
+// the zip are both made by the module (see the worlds section of
+// mainloop.cpp), so this works the same whatever the storage mode. Nothing
+// touches the disk: the zip comes back in pieces, and becomes a Blob.
+
+// Set once /luanti is mounted. The module cannot look at it before then.
+var worldsFsReady = false;
+
+// True while the world list is open, whether or not it has arrived yet.
+var worldsShown = false;
+
+// The world names last listed, or null while waiting for them.
+var worldsListed = null;
+
+// Zips being made, by the id given to emloop_zip_world(): { name, chunks }.
+var worldZips = new Map();
+var worldZipNextId = 1;
+
+function worldsAvailable() {
+    return worldsFsReady && !!emloop_list_worlds && !mtExited;
+}
+
+// Called from syncExitState(), so it also runs when the module goes away. Any
+// zip still being made then is never going to finish.
+function syncDownloadState() {
+    if (!settingsDownload) {
+        return;
+    }
+    const available = worldsAvailable();
+    if (!available) {
+        worldZips.clear();
+        worldsShown = false;
+    }
+    settingsDownload.disabled = !available;
+    renderWorlds();
+}
+
+function downloadWorldToggle() {
+    if (worldsShown || !worldsAvailable()) {
+        worldsShown = false;
+        renderWorlds();
+        return;
+    }
+    // Fetched afresh every time, so a world made since the last time shows up.
+    worldsShown = true;
+    worldsListed = null;
+    renderWorlds();
+    emloop_list_worlds();
+}
+
+// Called by the wasm module with the world names, one per line.
+function emloop_worlds_listed(text) {
+    worldsListed = text.split('\n').filter((name) => name != '');
+    renderWorlds();
+}
+
+function renderWorlds() {
+    if (!settingsWorlds) {
+        return;
+    }
+    settingsWorlds.style.display = worldsShown ? 'block' : 'none';
+    settingsWorlds.replaceChildren();
+    if (!worldsShown) {
+        return;
+    }
+    const note = (text) => {
+        const el = document.createElement('div');
+        el.className = 'settings_worlds_note';
+        el.innerText = text;
+        settingsWorlds.appendChild(el);
+    };
+    if (worldsListed === null) {
+        note('Looking for worlds...');
+        return;
+    }
+    if (worldsListed.length == 0) {
+        note('No worlds yet');
+        return;
+    }
+    const zipping = new Set([...worldZips.values()].map((z) => z.name));
+    for (const name of worldsListed) {
+        const button = document.createElement('button');
+        const busy = zipping.has(name);
+        button.innerText = busy ? `${name} (zipping...)` : name;
+        button.title = `Download ${name}.zip`;
+        button.disabled = busy;
+        button.onclick = () => { downloadWorld(name); };
+        settingsWorlds.appendChild(button);
+    }
+}
+
+function downloadWorld(name) {
+    if (!worldsAvailable()) {
+        return;
+    }
+    for (const z of worldZips.values()) {
+        if (z.name == name) {
+            return;
+        }
+    }
+    const id = worldZipNextId++;
+    worldZips.set(id, { name: name, chunks: [] });
+    renderWorlds();
+    emloop_zip_world(id, name);
+}
+
+// Called by the wasm module with the next piece of a zip. The bytes are only
+// there for the length of the call.
+function emloop_world_zip_chunk(id, ptr, len) {
+    const z = worldZips.get(id);
+    if (z) {
+        // slice() copies, into memory of its own that a Blob can take.
+        z.chunks.push(HEAPU8.slice(ptr, ptr + len));
+    }
+}
+
+// Called by the wasm module when a zip is complete, or with why it is not.
+function emloop_world_zip_done(id, error) {
+    const z = worldZips.get(id);
+    if (!z) {
+        return;
+    }
+    worldZips.delete(id);
+    if (error) {
+        consolePrint(`Could not download world ${z.name}: ${error}`);
+        alert(`Could not download world ${z.name}: ${error}`);
+    } else {
+        saveBlob(new Blob(z.chunks, { type: 'application/zip' }), `${z.name}.zip`);
+    }
+    renderWorlds();
+}
+
+// Hands `blob` to the browser to save as `filename`.
+function saveBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    // The download has taken its own reference by now. Some browsers start it
+    // a moment after the click, so the URL is not let go of straight away.
+    setTimeout(() => { URL.revokeObjectURL(url); }, 10000);
 }
 
 function setupSettingsMenu() {
