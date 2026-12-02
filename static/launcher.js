@@ -395,6 +395,104 @@ canvas.emscripten {
   cursor: default;
 }
 
+/* Screenshots, one row each: the name, then view, download and delete */
+#settings_screenshots {
+  margin-top: 4px;
+  /* A long list scrolls rather than running off the bottom of the page */
+  max-height: 30vh;
+  overflow-y: auto;
+  text-align: left;
+}
+
+.settings_shot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 0;
+  border-bottom: 1px solid #eeeeee;
+}
+
+.settings_shot_name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.settings_shot_btn {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid #aaaaaa;
+  border-radius: 3px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: #f2f2f2;
+  color: #313639;
+  cursor: pointer;
+}
+
+.settings_shot_btn:hover:not(:disabled) {
+  background-color: #e0e0e0;
+}
+
+.settings_shot_btn.danger:hover:not(:disabled) {
+  border-color: #a12a2a;
+  background-color: #c23434;
+  color: white;
+}
+
+.settings_shot_btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* "Delete? Yes No", in place of the buttons */
+.settings_shot_confirm {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: bold;
+  color: #a12a2a;
+}
+
+.settings_shot_confirm button {
+  padding: 1px 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* A screenshot being looked at, over everything. A click anywhere closes it. */
+#settings_shot_viewer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background-color: rgba(0, 0, 0, 0.85);
+  color: #e8e8e8;
+  font-family: arial, sans-serif;
+  cursor: zoom-out;
+}
+
+#settings_shot_viewer img {
+  max-width: 95vw;
+  max-height: 85vh;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
+}
+
 .settings_worlds_note {
   padding: 4px 0;
   text-align: center;
@@ -637,8 +735,10 @@ const rtHTML = `
         </div>
       </div>
       <div id="settings_page_download" class="settings_page" role="tabpanel" style="display: none">
-        <div class="settings_section_label">Download as .zip file:</div>
+        <div class="settings_section_label">Download world as .zip file:</div>
         <div id="settings_worlds"></div>
+        <div class="settings_section_label">Screenshots:</div>
+        <div id="settings_screenshots"></div>
       </div>
       <div id="settings_page_about" class="settings_page" role="tabpanel" style="display: none">
         <div>Emscripten port by paradust</div>
@@ -910,6 +1010,9 @@ var emloop_disk_usage;
 var emloop_upload_world_check;
 var emloop_upload_world_install;
 var emloop_upload_world_discard;
+var emloop_list_screenshots;
+var emloop_read_screenshot;
+var emloop_delete_screenshot;
 var irrlicht_resize;
 var irrlicht_set_clipboard;
 var irrlicht_paste;
@@ -932,6 +1035,9 @@ function emloop_ready() {
     emloop_upload_world_check = Module.cwrap("emloop_upload_world_check", null, ["number", "number", "number"]);
     emloop_upload_world_install = Module.cwrap("emloop_upload_world_install", null, ["number", "number"]);
     emloop_upload_world_discard = Module.cwrap("emloop_upload_world_discard", null, ["number"]);
+    emloop_list_screenshots = Module.cwrap("emloop_list_screenshots", null, []);
+    emloop_read_screenshot = Module.cwrap("emloop_read_screenshot", null, ["number", "string"]);
+    emloop_delete_screenshot = Module.cwrap("emloop_delete_screenshot", null, ["number", "string"]);
     irrlicht_resize = Module.cwrap("irrlicht_resize", null, ["number", "number"]);
     irrlicht_set_clipboard = Module.cwrap("irrlicht_set_clipboard", null, ["number"]);
     irrlicht_paste = Module.cwrap("irrlicht_paste", null, []);
@@ -1399,6 +1505,7 @@ function syncTabs() {
     syncFactoryReset();
     syncUpload();
     renderWorlds();
+    renderScreenshots();
 }
 
 function settingsSelectTab(tab) {
@@ -2127,6 +2234,8 @@ function worldsAvailable() {
 function syncDownloadState() {
     if (!worldsAvailable()) {
         worldZips.clear();
+        screenshotOps.clear();
+        screenshotConfirm = null;
     }
     syncTabs();
 }
@@ -2139,6 +2248,8 @@ function listWorlds() {
     }
     worldsListed = null;
     emloop_list_worlds();
+    // The download tab lists the screenshots too.
+    listScreenshots();
 }
 
 // Called by the wasm module with the world names, one per line.
@@ -2220,6 +2331,229 @@ function emloop_world_zip_done(id, error) {
         saveBlob(new Blob(z.chunks, { type: 'application/zip' }), `${z.name}.zip`);
     }
     renderWorlds();
+}
+
+// Under the worlds, the download tab lists the screenshots folder, each with
+// buttons to look at it, download it and delete it. Deleting asks first, in
+// place of the buttons. The module reads and deletes the files (see the worlds
+// section of mainloop.cpp).
+
+// The screenshot names last listed, newest first, or null while waiting.
+var screenshotsListed = null;
+
+// Reads and deletes under way, by the id given to the module: { name, action },
+// action being 'view', 'download' or 'delete'.
+var screenshotOps = new Map();
+var screenshotNextId = 1;
+
+// The screenshot whose delete button was pressed, waiting for Yes or No.
+var screenshotConfirm = null;
+
+function listScreenshots() {
+    if (!worldsAvailable()) {
+        return;
+    }
+    screenshotsListed = null;
+    screenshotConfirm = null;
+    emloop_list_screenshots();
+}
+
+// Called by the wasm module with the screenshot names, one per line.
+function emloop_screenshots_listed(text) {
+    // Named for when they were taken, so the newest sorts last.
+    screenshotsListed = text.split('\n').filter((name) => name != '').reverse();
+    renderScreenshots();
+}
+
+function screenshotBusy(name) {
+    return [...screenshotOps.values()].some((op) => op.name == name);
+}
+
+const SHOT_ICONS = {
+    view: '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>',
+    download: '<path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M4 17v3h16v-3"/>',
+    delete: '<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>',
+};
+
+function renderScreenshots() {
+    const list = document.getElementById('settings_screenshots');
+    if (!list) {
+        return;
+    }
+    list.replaceChildren();
+    if (settingsTab != 'download') {
+        return;
+    }
+    const note = (text) => {
+        const el = document.createElement('div');
+        el.className = 'settings_worlds_note';
+        el.innerText = text;
+        list.appendChild(el);
+    };
+    if (screenshotsListed === null) {
+        note('Looking for screenshots...');
+        return;
+    }
+    if (screenshotsListed.length == 0) {
+        note('No screenshots yet');
+        return;
+    }
+    const button = (parent, kind, title, onclick, disabled) => {
+        const b = document.createElement('button');
+        b.className = 'settings_shot_btn' + (kind == 'delete' ? ' danger' : '');
+        b.title = title;
+        b.setAttribute('aria-label', title);
+        b.disabled = disabled;
+        b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" ' +
+            'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+            `stroke-linejoin="round" aria-hidden="true">${SHOT_ICONS[kind]}</svg>`;
+        b.onclick = onclick;
+        parent.appendChild(b);
+    };
+    for (const name of screenshotsListed) {
+        const row = document.createElement('div');
+        row.className = 'settings_shot';
+        const label = document.createElement('span');
+        label.className = 'settings_shot_name';
+        label.innerText = name;
+        row.appendChild(label);
+        if (screenshotConfirm == name) {
+            const confirm = document.createElement('span');
+            confirm.className = 'settings_shot_confirm';
+            confirm.appendChild(document.createTextNode('Delete?'));
+            for (const [text, yes] of [['Yes', true], ['No', false]]) {
+                const b = document.createElement('button');
+                b.innerText = text;
+                b.onclick = () => { deleteScreenshotAnswer(name, yes); };
+                confirm.appendChild(b);
+            }
+            row.appendChild(confirm);
+        } else {
+            const busy = screenshotBusy(name);
+            button(row, 'view', `View ${name}`, () => { readScreenshot(name, 'view'); }, busy);
+            button(row, 'download', `Download ${name}`, () => { readScreenshot(name, 'download'); }, busy);
+            button(row, 'delete', `Delete ${name}`, () => { deleteScreenshotAsk(name); }, busy);
+        }
+        list.appendChild(row);
+    }
+}
+
+function readScreenshot(name, action) {
+    if (!worldsAvailable() || screenshotBusy(name)) {
+        return;
+    }
+    const id = screenshotNextId++;
+    screenshotOps.set(id, { name, action });
+    renderScreenshots();
+    emloop_read_screenshot(id, name);
+}
+
+function screenshotType(name) {
+    const lower = name.toLowerCase();
+    if (lower.endsWith('.png')) {
+        return 'image/png';
+    }
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+        return 'image/jpeg';
+    }
+    return 'application/octet-stream';
+}
+
+// Called by the wasm module with a screenshot's bytes, which are only there
+// for the length of the call, or with why they could not be had.
+function emloop_screenshot_read(id, ptr, len, error) {
+    const op = screenshotOps.get(id);
+    if (!op) {
+        return;
+    }
+    screenshotOps.delete(id);
+    if (error) {
+        consolePrint(`Could not read screenshot ${op.name}: ${error}`);
+        alert(`Could not read screenshot ${op.name}: ${error}`);
+    } else {
+        // slice() copies, into memory of its own that a Blob can take.
+        const blob = new Blob([HEAPU8.slice(ptr, ptr + len)], { type: screenshotType(op.name) });
+        if (op.action == 'view') {
+            showScreenshot(op.name, blob);
+        } else {
+            saveBlob(blob, op.name);
+        }
+    }
+    renderScreenshots();
+}
+
+function deleteScreenshotAsk(name) {
+    screenshotConfirm = name;
+    renderScreenshots();
+}
+
+function deleteScreenshotAnswer(name, yes) {
+    screenshotConfirm = null;
+    if (yes && worldsAvailable() && !screenshotBusy(name)) {
+        const id = screenshotNextId++;
+        screenshotOps.set(id, { name, action: 'delete' });
+        emloop_delete_screenshot(id, name);
+    }
+    renderScreenshots();
+}
+
+// Called by the wasm module once a screenshot is deleted, or with why not.
+function emloop_screenshot_deleted(id, error) {
+    const op = screenshotOps.get(id);
+    if (!op) {
+        return;
+    }
+    screenshotOps.delete(id);
+    if (error) {
+        consolePrint(`Could not delete screenshot ${op.name}: ${error}`);
+        alert(`Could not delete screenshot ${op.name}: ${error}`);
+    } else if (screenshotsListed) {
+        screenshotsListed = screenshotsListed.filter((name) => name != op.name);
+    }
+    renderScreenshots();
+}
+
+// Shows a screenshot over the whole page until it is clicked, or Escape is
+// pressed. It is put inside the settings panel, so that the click that closes
+// it does not close the menu as well.
+function showScreenshot(name, blob) {
+    closeScreenshot();
+    const url = URL.createObjectURL(blob);
+    const viewer = document.createElement('div');
+    viewer.id = 'settings_shot_viewer';
+    viewer.setAttribute('role', 'dialog');
+    viewer.setAttribute('aria-label', name);
+    viewer.title = 'Click to close';
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = name;
+    const caption = document.createElement('div');
+    caption.innerText = name;
+    viewer.append(img, caption);
+    viewer.addEventListener('click', closeScreenshot);
+    viewer.dataset.url = url;
+    settingsPanel.appendChild(viewer);
+    window.addEventListener('keydown', screenshotViewerKey, true);
+}
+
+function closeScreenshot() {
+    const viewer = document.getElementById('settings_shot_viewer');
+    if (!viewer) {
+        return;
+    }
+    URL.revokeObjectURL(viewer.dataset.url);
+    viewer.remove();
+    window.removeEventListener('keydown', screenshotViewerKey, true);
+}
+
+// Escape closes the viewer, and goes no further: the game would take it as
+// its own Escape.
+function screenshotViewerKey(e) {
+    if (e.key == 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeScreenshot();
+    }
 }
 
 // Hands `blob` to the browser to save as `filename`.
