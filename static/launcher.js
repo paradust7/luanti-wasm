@@ -104,7 +104,7 @@ canvas.emscripten {
   margin-top: 4px;
   margin-left: auto;
   /* Wide enough for the icon row, and a typical host and port on one line */
-  width: 240px;
+  width: 256px;
   box-sizing: border-box;
   padding: 8px;
   border: 1px solid #888888;
@@ -191,6 +191,70 @@ canvas.emscripten {
 /* "Are you sure you want to quit Luanti?" */
 #settings_page_exit, #settings_reset_ask, #settings_reset_again {
   margin-top: 10px;
+}
+
+/* Where a world's .zip is dropped. A click picks one instead. */
+#settings_upload_drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 16px 8px;
+  border: 2px dashed #999999;
+  border-radius: 6px;
+  background-color: #fafafa;
+  color: #555555;
+  cursor: pointer;
+}
+
+#settings_upload_drop:hover, #settings_upload_drop.over {
+  border-color: #2b78d0;
+  background-color: #e8f1fb;
+  color: #1f5fa8;
+}
+
+#settings_upload_drop.disabled {
+  opacity: 0.5;
+  border-color: #999999;
+  background-color: #fafafa;
+  color: #555555;
+  cursor: default;
+}
+
+#settings_upload_status {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+
+#settings_upload_status.error {
+  color: #a12a2a;
+}
+
+#settings_upload_status.done {
+  color: #1d7a33;
+  font-weight: bold;
+}
+
+#settings_upload_restart {
+  margin-top: 8px;
+}
+
+#settings_upload_restart button {
+  margin-top: 6px;
+  padding: 4px 12px;
+  cursor: pointer;
+}
+
+.settings_small_warning {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #a12a2a;
+}
+
+#settings_upload_ask, #settings_upload_again {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
 }
 
 /* What the browser says the site uses, over the table */
@@ -506,6 +570,13 @@ const rtHTML = `
             <path d="M4 17v3h16v-3"/>
           </svg>
         </button>
+        <button id="settings_tab_upload" class="settings_icon" role="tab" aria-selected="false" onclick="settingsSelectTab('upload')" disabled title="Upload a world" aria-label="Upload a world">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 15V3"/>
+            <polyline points="7 8 12 3 17 8"/>
+            <path d="M4 17v3h16v-3"/>
+          </svg>
+        </button>
         <button id="settings_tab_disk" class="settings_icon" role="tab" aria-selected="false" onclick="settingsSelectTab('disk')" title="Disk usage" aria-label="Disk usage">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="2" y="13" width="20" height="8" rx="2"/>
@@ -555,6 +626,38 @@ const rtHTML = `
         <div class="settings_confirm_buttons">
           <button onclick="exitLuanti()">YES</button>
           <button onclick="settingsConfirmCancel()">NO</button>
+        </div>
+      </div>
+      <div id="settings_page_upload" class="settings_page" role="tabpanel" style="display: none">
+        <div class="settings_section_label">Upload world from .zip</div>
+        <div id="settings_upload_drop" role="button" tabindex="0" aria-label="Choose a .zip file to upload">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 15V3"/>
+            <polyline points="7 8 12 3 17 8"/>
+            <path d="M4 17v3h16v-3"/>
+          </svg>
+          <div>Drop a .zip file here,<br>or click to choose one</div>
+        </div>
+        <input id="settings_upload_input" type="file" accept=".zip,application/zip" style="display: none">
+        <div id="settings_upload_status" style="display: none"></div>
+        <div id="settings_upload_restart" style="display: none">
+          <div>Luanti needs to be restarted</div>
+          <button onclick="restartLuanti()">Restart now</button>
+        </div>
+        <div id="settings_upload_ask" style="display: none">
+          <div id="settings_upload_ask_text" class="settings_warning"></div>
+          <div class="settings_small_warning">WARNING: Replacing a world that is open in Luanti will cause corruption</div>
+          <div class="settings_confirm_buttons">
+            <button id="settings_upload_ask_yes" onclick="uploadWorldAnswer(true)">YES</button>
+            <button id="settings_upload_ask_no" onclick="uploadWorldAnswer(false)">NO</button>
+          </div>
+        </div>
+        <div id="settings_upload_again" style="display: none">
+          <div class="settings_warning">Are you sure? This cannot be undone.</div>
+          <div class="settings_confirm_buttons">
+            <button onclick="uploadWorldAnswer(true)">YES</button>
+            <button onclick="uploadWorldAnswer(false)">NO</button>
+          </div>
         </div>
       </div>
       <div id="settings_page_disk" class="settings_page" role="tabpanel" style="display: none">
@@ -777,6 +880,9 @@ var emloop_terminal_input;
 var emloop_list_worlds;
 var emloop_zip_world;
 var emloop_disk_usage;
+var emloop_upload_world_check;
+var emloop_upload_world_install;
+var emloop_upload_world_discard;
 var irrlicht_resize;
 var irrlicht_set_clipboard;
 var irrlicht_paste;
@@ -796,6 +902,9 @@ function emloop_ready() {
     emloop_list_worlds = Module.cwrap("emloop_list_worlds", null, []);
     emloop_zip_world = Module.cwrap("emloop_zip_world", null, ["number", "string"]);
     emloop_disk_usage = Module.cwrap("emloop_disk_usage", null, ["number"]);
+    emloop_upload_world_check = Module.cwrap("emloop_upload_world_check", null, ["number", "number", "number"]);
+    emloop_upload_world_install = Module.cwrap("emloop_upload_world_install", null, ["number", "number"]);
+    emloop_upload_world_discard = Module.cwrap("emloop_upload_world_discard", null, ["number"]);
     irrlicht_resize = Module.cwrap("irrlicht_resize", null, ["number", "number"]);
     irrlicht_set_clipboard = Module.cwrap("irrlicht_set_clipboard", null, ["number"]);
     irrlicht_paste = Module.cwrap("irrlicht_paste", null, []);
@@ -930,6 +1039,10 @@ function emloop_exited(status) {
         // After this returns, once the module's threads have gone and let go
         // of what they had open.
         setTimeout(factoryResetWipe, 0);
+    } else if (restartAfterExit) {
+        // The volume was committed above. After this returns, so that the
+        // runtime shuts down as usual first.
+        setTimeout(() => window.location.reload(), 0);
     } else if (mtLauncher && mtLauncher.onexit) {
         mtLauncher.onexit(status);
     }
@@ -1211,7 +1324,7 @@ function syncConsoleState() {
     }
 }
 
-const SETTINGS_TABS = ['open', 'download', 'disk', 'exit'];
+const SETTINGS_TABS = ['open', 'download', 'upload', 'disk', 'exit'];
 
 // The tabs that only ask a question, and so are never come back to when the
 // menu is reopened.
@@ -1235,6 +1348,7 @@ function exitAvailable() {
 function tabAvailable(tab) {
     switch (tab) {
         case 'download': return worldsAvailable();
+        case 'upload': return worldsAvailable();
         case 'exit': return exitAvailable();
         default: return true;
     }
@@ -1256,6 +1370,7 @@ function syncTabs() {
         settingsPages[tab].style.display = selected ? 'block' : 'none';
     }
     syncFactoryReset();
+    syncUpload();
     renderWorlds();
 }
 
@@ -1434,6 +1549,258 @@ async function wipeOpfs() {
                 await new Promise((resolve) => setTimeout(resolve, 250));
             }
         }
+    }
+}
+
+// The upload tab takes a world as a .zip, dropped on it or picked with the
+// file chooser, and unpacks it into the worlds folder. The module does the
+// work (see the worlds section of mainloop.cpp): first it checks that the zip
+// holds one world folder and nothing else, then, once the player has agreed
+// to replace a world of the same name if there is one, it unpacks it.
+
+// Where an upload has got to:
+//   idle        nothing going on
+//   reading     the file is being read into memory
+//   checking    the module is looking inside the zip
+//   ask1, ask2  a world of the same name exists: the first question, the second
+//   installing  the module is unpacking the zip
+//   done, error how it went, until the next upload or the menu is closed
+var upload = { phase: 'idle', id: 0, name: '', message: '' };
+var uploadNextId = 1;
+
+// Set once a world has been uploaded. Luanti only looks for worlds when it
+// starts, so the upload tab offers a restart from then on.
+var restartNeeded = false;
+
+// Set by "Restart now": once Luanti has exited, the page reloads.
+var restartAfterExit = false;
+
+// Shuts Luanti down the way the quit tab does, without asking, and reloads the
+// page once it has exited (see emloop_exited()).
+function restartLuanti() {
+    if (mtExited) {
+        window.location.reload();
+        return;
+    }
+    if (!exitAvailable() || restartAfterExit) {
+        return;
+    }
+    restartAfterExit = true;
+    settingsHide();
+    consolePrint('Restarting Luanti...');
+    emloop_request_exit();
+}
+
+function uploadBusy() {
+    return ['reading', 'checking', 'installing'].includes(upload.phase);
+}
+
+function uploadAsking() {
+    return upload.phase == 'ask1' || upload.phase == 'ask2';
+}
+
+function setUpload(phase, message = '') {
+    upload.phase = phase;
+    upload.message = message;
+    syncUpload();
+}
+
+function syncUpload() {
+    const drop = document.getElementById('settings_upload_drop');
+    if (!drop) {
+        return;
+    }
+    // Nothing more comes back from a module that has gone, and a question
+    // is not left waiting on a tab that is no longer showing.
+    if (upload.phase != 'idle' && !worldsAvailable()) {
+        upload = { phase: 'idle', id: 0, name: '', message: '' };
+    }
+    if (uploadAsking() && settingsTab != 'upload') {
+        uploadWorldForget();
+        return;
+    }
+    const blocked = uploadBusy() || uploadAsking();
+    drop.classList.toggle('disabled', blocked);
+    drop.setAttribute('aria-disabled', blocked ? 'true' : 'false');
+    const status = document.getElementById('settings_upload_status');
+    status.innerText = upload.message;
+    status.style.display = upload.message ? 'block' : 'none';
+    status.className = (upload.phase == 'error' || upload.phase == 'done') ? upload.phase : '';
+    document.getElementById('settings_upload_ask_text').innerText =
+        `World ${upload.name} already exists. Do you want to replace it?`;
+    document.getElementById('settings_upload_ask').style.display =
+        uploadAsking() ? 'block' : 'none';
+    document.getElementById('settings_upload_restart').style.display =
+        (restartNeeded && !uploadBusy() && !uploadAsking()) ? 'block' : 'none';
+    document.getElementById('settings_upload_ask_yes').disabled = (upload.phase == 'ask2');
+    document.getElementById('settings_upload_again').style.display =
+        upload.phase == 'ask2' ? 'block' : 'none';
+}
+
+// Drops a checked zip the module is holding, and any upload result shown.
+// An upload under way is left to finish.
+function uploadWorldForget() {
+    if (uploadBusy()) {
+        return;
+    }
+    if (uploadAsking() && worldsAvailable()) {
+        emloop_upload_world_discard(upload.id);
+    }
+    upload = { phase: 'idle', id: 0, name: '', message: '' };
+    syncUpload();
+}
+
+function setupUploadDrop() {
+    const drop = document.getElementById('settings_upload_drop');
+    const input = document.getElementById('settings_upload_input');
+    const blocked = () => drop.classList.contains('disabled');
+    const choose = () => {
+        if (!blocked()) {
+            input.value = '';
+            input.click();
+        }
+    };
+    drop.addEventListener('click', choose);
+    drop.addEventListener('keydown', (e) => {
+        if (e.key == 'Enter' || e.key == ' ') {
+            e.preventDefault();
+            choose();
+        }
+    });
+    input.addEventListener('change', () => {
+        if (input.files.length) {
+            uploadWorldFile(input.files[0]);
+        }
+    });
+    let depth = 0;
+    drop.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        depth++;
+        drop.classList.toggle('over', !blocked());
+    });
+    drop.addEventListener('dragleave', () => {
+        if (--depth <= 0) {
+            depth = 0;
+            drop.classList.remove('over');
+        }
+    });
+    drop.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = blocked() ? 'none' : 'copy';
+    });
+    drop.addEventListener('drop', (e) => {
+        e.preventDefault();
+        depth = 0;
+        drop.classList.remove('over');
+        if (blocked()) {
+            return;
+        }
+        const files = e.dataTransfer.files;
+        if (files.length != 1) {
+            setUpload('error', 'Drop one .zip file at a time.');
+            return;
+        }
+        uploadWorldFile(files[0]);
+    });
+    // A file dropped anywhere else would have the browser open it in place
+    // of the page, and the game would go with it.
+    for (const type of ['dragover', 'drop']) {
+        window.addEventListener(type, (e) => {
+            if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) {
+                e.preventDefault();
+            }
+        });
+    }
+}
+
+function uploadWorldFile(file) {
+    if (uploadBusy() || !worldsAvailable()) {
+        return;
+    }
+    uploadWorldForget();
+    if (!/\.zip$/i.test(file.name)) {
+        setUpload('error', `${file.name} is not a .zip file.`);
+        return;
+    }
+    const id = uploadNextId++;
+    upload = { phase: 'reading', id, name: '', message: '' };
+    setUpload('reading', `Reading ${file.name}...`);
+    file.arrayBuffer().then((buf) => {
+        if (upload.id != id || !worldsAvailable()) {
+            return;
+        }
+        // Handed over to the module, which frees it.
+        const ptr = _malloc(Math.max(1, buf.byteLength));
+        if (!ptr) {
+            setUpload('error', `${file.name} is too large to upload.`);
+            return;
+        }
+        HEAPU8.set(new Uint8Array(buf), ptr);
+        setUpload('checking', `Checking ${file.name}...`);
+        emloop_upload_world_check(id, ptr, buf.byteLength);
+    }, (err) => {
+        if (upload.id == id) {
+            setUpload('error', `Could not read ${file.name}: ${err.message}`);
+        }
+    });
+}
+
+// Called by the wasm module once it has looked inside the zip: the world's
+// name and whether one of that name exists, or why the zip will not do.
+function emloop_upload_world_checked(id, name, exists, error) {
+    if (upload.id != id || upload.phase != 'checking') {
+        if (!error && worldsAvailable()) {
+            emloop_upload_world_discard(id);
+        }
+        return;
+    }
+    if (error) {
+        setUpload('error', `Could not upload: ${error}.`);
+        return;
+    }
+    upload.name = name;
+    if (exists) {
+        setUpload('ask1');
+    } else {
+        uploadWorldInstall(false);
+    }
+}
+
+// YES or NO, to either question.
+function uploadWorldAnswer(yes) {
+    if (!uploadAsking()) {
+        return;
+    }
+    if (!yes) {
+        uploadWorldForget();
+    } else if (upload.phase == 'ask1') {
+        setUpload('ask2');
+    } else {
+        uploadWorldInstall(true);
+    }
+}
+
+function uploadWorldInstall(replace) {
+    if (!worldsAvailable()) {
+        syncUpload();
+        return;
+    }
+    setUpload('installing', `Installing world ${upload.name}...`);
+    emloop_upload_world_install(upload.id, replace ? 1 : 0);
+}
+
+// Called by the wasm module once the world is in place, or with why not.
+function emloop_upload_world_done(id, error) {
+    if (upload.id != id) {
+        return;
+    }
+    if (error) {
+        consolePrint(`Could not upload world ${upload.name}: ${error}`);
+        setUpload('error', `Could not upload world ${upload.name}: ${error}.`);
+    } else {
+        consolePrint(`Uploaded world ${upload.name}`);
+        restartNeeded = true;
+        setUpload('done', `World ${upload.name} uploaded.`);
     }
 }
 
@@ -1852,6 +2219,8 @@ function setupSettingsMenu() {
     // brings the toggle back.
     consoleButton.style.display = terminalActive ? 'none' : '';
 
+    setupUploadDrop();
+
     // Close the menu when a click lands anywhere else. Capture phase, because
     // the canvas swallows the events it receives.
     document.addEventListener('pointerdown', (e) => {
@@ -1895,6 +2264,8 @@ function settingsHide() {
     // DELETE ALL DATA is never left half asked.
     factoryResetStage = 0;
     syncFactoryReset();
+    // Nor is replacing a world; and how the last upload went has been seen.
+    uploadWorldForget();
     settingsButton.setAttribute('aria-expanded', 'false');
 }
 
