@@ -62,11 +62,17 @@ canvas.emscripten {
   text-align: left;
 }
 
-#settings_button {
+/* The console toggle and the gear, side by side */
+#settings_bar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+#settings_button, #console_button {
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-left: auto;
   width: 28px;
   height: 24px;
   padding: 0;
@@ -75,20 +81,29 @@ canvas.emscripten {
   appearance: none;
   -webkit-appearance: none;
   background-color: transparent;
-  /* The gear is drawn in currentColor */
+  border-radius: 4px;
+  /* The icons are drawn in currentColor */
   color: #313639;
   cursor: pointer;
 }
 
-/* Open, the console docks under the button, and it is black. So is the terminal
-   of a server-only run. Flip the gear so it stays visible against either. */
-#settings_button.over_console {
+/* Open, the console docks under the buttons, and it is black. So is the
+   terminal of a server-only run. Flip them so they stay visible against
+   either. */
+#settings_button.over_console, #console_button.over_console {
   color: white;
+}
+
+/* The console is showing: the button looks held down */
+#console_button[aria-pressed="true"] {
+  background-color: rgba(255, 255, 255, 0.25);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
 }
 
 #settings_menu {
   margin-top: 4px;
-  /* Wide enough for a typical host:port on one line */
+  margin-left: auto;
+  /* Wide enough for the icon row, and a typical host and port on one line */
   width: 240px;
   box-sizing: border-box;
   padding: 8px;
@@ -97,22 +112,114 @@ canvas.emscripten {
   color: black;
 }
 
-#settings_console_toggle, #settings_download, #settings_exit {
-  display: block;
-  width: 100%;
-  padding: 6px 0;
+/* The tabs along the top of the menu, which pick what the menu shows */
+#settings_tabs {
+  display: flex;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #cccccc;
+}
+
+.settings_icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #aaaaaa;
+  border-radius: 4px;
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: #f2f2f2;
+  /* The icons are drawn in currentColor */
+  color: #313639;
   cursor: pointer;
 }
 
-#settings_download, #settings_exit {
-  margin-top: 10px;
+.settings_icon:hover:not(:disabled) {
+  background-color: #e0e0e0;
 }
 
-#settings_download:disabled, #settings_exit:disabled {
+/* The tab showing, and the wifi button once the game is open */
+.settings_icon[aria-selected="true"], .settings_icon[aria-pressed="true"] {
+  border-color: #1f5fa8;
+  background-color: #2b78d0;
+  color: white;
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.35);
+}
+
+.settings_icon[aria-selected="true"]:hover:not(:disabled),
+.settings_icon[aria-pressed="true"]:hover:not(:disabled) {
+  background-color: #2469b8;
+}
+
+/* Already open: there is nothing more for it to do */
+.settings_icon[aria-pressed="true"] {
   cursor: default;
 }
 
-/* The worlds that "Download world" offers, one button each */
+.settings_icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Kept apart from the others at the far end, so it is not hit by mistake */
+#settings_tab_exit {
+  margin-left: auto;
+}
+
+#settings_tab_exit[aria-selected="true"] {
+  border-color: #a12a2a;
+  background-color: #c23434;
+}
+
+#settings_tab_exit[aria-selected="true"]:hover:not(:disabled) {
+  background-color: #a82c2c;
+}
+
+.settings_page {
+  text-align: center;
+}
+
+#settings_open {
+  width: 52px;
+  height: 44px;
+  margin: 8px auto 0;
+}
+
+/* "Are you sure you want to quit Luanti?" */
+#settings_page_exit {
+  margin-top: 10px;
+}
+
+#settings_exit_buttons {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+#settings_exit_buttons button {
+  min-width: 62px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+/* Opening... / Failed, while the game is being opened to the internet */
+#settings_open_status {
+  margin-top: 10px;
+  text-align: center;
+  color: #555555;
+}
+
+.settings_section_label {
+  margin-top: 10px;
+  font-weight: bold;
+  text-align: center;
+}
+
+/* The worlds that the download button offers, one button each */
 #settings_worlds {
   margin-top: 6px;
   /* A long list scrolls rather than running off the bottom of the page */
@@ -141,14 +248,6 @@ canvas.emscripten {
   color: #555555;
 }
 
-#settings_open {
-  display: block;
-  width: 100%;
-  margin-top: 10px;
-  padding: 6px 0;
-  cursor: pointer;
-}
-
 #settings_open_info {
   margin-top: 10px;
   text-align: center;
@@ -156,6 +255,10 @@ canvas.emscripten {
 
 #settings_open_label {
   font-weight: bold;
+}
+
+#settings_open_hint {
+  margin-top: 4px;
 }
 
 #settings_open_where {
@@ -284,23 +387,76 @@ const rtHTML = `
   </div>
 
   <div id="settings_panel">
-    <button id="settings_button" title="Settings" aria-label="Settings" aria-expanded="false" aria-haspopup="true" onclick="settingsToggle()">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <div id="settings_bar">
+      <button id="console_button" onclick="consoleToggle()" title="Show console" aria-label="Console" aria-pressed="false" style="display: none">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="2"/>
+          <polyline points="6 9 10 12 6 15"/>
+          <line x1="12" y1="15" x2="17" y2="15"/>
+        </svg>
+      </button>
+      <button id="settings_button" title="Settings" aria-label="Settings" aria-expanded="false" aria-haspopup="true" onclick="settingsToggle()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <path fill-rule="evenodd" d="M22.86 10.28A11.0 11.0 0 0 1 22.86 13.72L19.29 13.75A7.5 7.5 0 0 1 18.39 15.92L20.90 18.47A11.0 11.0 0 0 1 18.47 20.90L15.92 18.39A7.5 7.5 0 0 1 13.75 19.29L13.72 22.86A11.0 11.0 0 0 1 10.28 22.86L10.25 19.29A7.5 7.5 0 0 1 8.08 18.39L5.53 20.90A11.0 11.0 0 0 1 3.10 18.47L5.61 15.92A7.5 7.5 0 0 1 4.71 13.75L1.14 13.72A11.0 11.0 0 0 1 1.14 10.28L4.71 10.25A7.5 7.5 0 0 1 5.61 8.08L3.10 5.53A11.0 11.0 0 0 1 5.53 3.10L8.08 5.61A7.5 7.5 0 0 1 10.25 4.71L10.28 1.14A11.0 11.0 0 0 1 13.72 1.14L13.75 4.71A7.5 7.5 0 0 1 15.92 5.61L18.47 3.10A11.0 11.0 0 0 1 20.90 5.53L18.39 8.08A7.5 7.5 0 0 1 19.29 10.25L22.86 10.28ZM15.40 12.00A3.4 3.4 0 0 0 8.60 12.00A3.4 3.4 0 0 0 15.40 12.00Z"/>
       </svg>
-    </button>
+      </button>
+    </div>
     <div id="settings_menu" style="display: none">
-      <button id="settings_console_toggle" onclick="consoleToggle()">Show Console</button>
-      <button id="settings_open" onclick="openToInternet()" title="Let Luanti players anywhere, in a browser or on desktop/mobile, join this game">Open to Internet</button>
-      <div id="settings_open_info" style="display: none">
-        <div id="settings_open_label">Open to Internet:</div>
-        <span id="settings_open_where" onclick="selectOpenWhere()"></span>
-        <button id="settings_open_copy" onclick="copyOpenWhere()">Copy</button>
-        <button id="settings_unblock" onclick="clearBlocked()" disabled title="Let blocked players ask to join again">Clear blocked IPs</button>
+      <div id="settings_tabs" role="tablist">
+        <button id="settings_tab_open" class="settings_icon" role="tab" aria-selected="false" onclick="settingsSelectTab('open')" title="Multiplayer" aria-label="Multiplayer">
+          <svg width="24" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="8" r="3"/>
+            <path d="M6.5 20v-1a5.5 5.5 0 0 1 11 0v1"/>
+            <circle cx="4.5" cy="10" r="2"/>
+            <path d="M1 19v-.5a3.5 3.5 0 0 1 4.5-3.4"/>
+            <circle cx="19.5" cy="10" r="2"/>
+            <path d="M23 19v-.5a3.5 3.5 0 0 0-4.5-3.4"/>
+          </svg>
+        </button>
+        <button id="settings_tab_download" class="settings_icon" role="tab" aria-selected="false" onclick="settingsSelectTab('download')" disabled title="Download a world" aria-label="Download a world">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <path d="M4 17v3h16v-3"/>
+          </svg>
+        </button>
+        <button id="settings_tab_exit" class="settings_icon" role="tab" aria-selected="false" onclick="settingsSelectTab('exit')" title="Quit Luanti" aria-label="Quit Luanti">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2v10"/>
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+          </svg>
+        </button>
       </div>
-      <button id="settings_download" onclick="downloadWorldToggle()" disabled title="Save a copy of a world as a .zip file">Download world</button>
-      <div id="settings_worlds" style="display: none"></div>
-      <button id="settings_exit" onclick="exitLuanti()" title="Shut the game down, as Ctrl-C would">Exit Luanti</button>
+      <div id="settings_page_open" class="settings_page" role="tabpanel" style="display: none">
+        <div class="settings_section_label">Allow Others to Join</div>
+        <button id="settings_open" class="settings_icon" onclick="openToInternet()" title="Open to Internet" aria-label="Open to Internet" aria-pressed="false">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 8.8a15 15 0 0 1 20 0"/>
+            <path d="M5 12.6a10 10 0 0 1 14 0"/>
+            <path d="M8.5 16.3a5 5 0 0 1 7 0"/>
+            <line x1="12" y1="20" x2="12.01" y2="20"/>
+          </svg>
+        </button>
+        <div id="settings_open_status" style="display: none"></div>
+        <div id="settings_open_info" style="display: none">
+          <div id="settings_open_label">Open to Internet:</div>
+          <div id="settings_open_hint">Host a game and then your friends can connect to:</div>
+          <span id="settings_open_where" onclick="selectOpenWhere()"></span>
+          <button id="settings_open_copy" onclick="copyOpenWhere()">Copy</button>
+          <button id="settings_unblock" onclick="clearBlocked()" disabled title="Let blocked players ask to join again">Clear blocked IPs</button>
+        </div>
+      </div>
+      <div id="settings_page_download" class="settings_page" role="tabpanel" style="display: none">
+        <div class="settings_section_label">Download as .zip file:</div>
+        <div id="settings_worlds"></div>
+      </div>
+      <div id="settings_page_exit" class="settings_page" role="tabpanel" style="display: none">
+        <div>Are you sure you want to quit Luanti?</div>
+        <div id="settings_exit_buttons">
+          <button onclick="exitLuanti()">YES</button>
+          <button onclick="exitLuantiCancel()">NO</button>
+        </div>
+      </div>
     </div>
   </div>
 `;
@@ -326,15 +482,16 @@ var progressBarDiv;
 var settingsPanel;
 var settingsButton;
 var settingsMenu;
-var settingsExit;
-var settingsConsoleToggle;
+var consoleButton;
+var settingsTabButtons;
+var settingsPages;
 var settingsOpen;
 var settingsOpenInfo;
 var settingsOpenWhereEl;
 var settingsOpenCopy;
 var settingsUnblock;
-var settingsDownload;
 var settingsWorlds;
+var settingsOpenStatus;
 
 function activateBody() {
     const extraCSS = document.createElement("style");
@@ -368,15 +525,20 @@ function activateBody() {
     settingsPanel = document.getElementById('settings_panel');
     settingsButton = document.getElementById('settings_button');
     settingsMenu = document.getElementById('settings_menu');
-    settingsExit = document.getElementById('settings_exit');
-    settingsConsoleToggle = document.getElementById('settings_console_toggle');
+    consoleButton = document.getElementById('console_button');
+    settingsTabButtons = {};
+    settingsPages = {};
+    for (const tab of SETTINGS_TABS) {
+        settingsTabButtons[tab] = document.getElementById(`settings_tab_${tab}`);
+        settingsPages[tab] = document.getElementById(`settings_page_${tab}`);
+    }
     settingsOpen = document.getElementById('settings_open');
     settingsOpenInfo = document.getElementById('settings_open_info');
     settingsOpenWhereEl = document.getElementById('settings_open_where');
     settingsOpenCopy = document.getElementById('settings_open_copy');
     settingsUnblock = document.getElementById('settings_unblock');
-    settingsDownload = document.getElementById('settings_download');
     settingsWorlds = document.getElementById('settings_worlds');
+    settingsOpenStatus = document.getElementById('settings_open_status');
     setupSettingsMenu();
 
     progressBar = document.getElementById('progressbar');
@@ -846,7 +1008,7 @@ function irrlicht_first_frame() {
     terminalActive = false;
     terminalContainer.style.display = 'none';
     // The console dock is how the log is read from here on.
-    settingsConsoleToggle.style.display = '';
+    consoleButton.style.display = '';
     syncConsoleState();
     fixGeometry(true);
 }
@@ -865,7 +1027,7 @@ function showTerminal() {
     if (consoleShown()) {
         consoleDock.style.display = 'none';
     }
-    settingsConsoleToggle.style.display = 'none';
+    consoleButton.style.display = 'none';
     settingsHide();
     syncConsoleState();
     terminalContainer.style.display = '';
@@ -902,49 +1064,103 @@ function fitTerminal() {
     xTerminalFit.fit();
 }
 
-// The settings menu hangs off the gear button in the top right corner.
-// It holds the console toggle, and the button that opens this game to other
-// players, with where they connect once it is open.
+// The console button and the gear sit side by side in the top right corner.
+// The gear opens the settings menu, which has a row of tabs along the top:
+// opening this game to other players, downloading a world, and quitting.
 
 function syncConsoleState() {
     const shown = consoleShown();
-    if (settingsConsoleToggle) {
-        settingsConsoleToggle.innerText = shown ? 'Hide Console' : 'Show Console';
+    if (consoleButton) {
+        consoleButton.setAttribute('aria-pressed', shown ? 'true' : 'false');
+        consoleButton.title = shown ? 'Hide console' : 'Show console';
+        consoleButton.classList.toggle('over_console', shown || terminalActive);
     }
     if (settingsButton) {
         settingsButton.classList.toggle('over_console', shown || terminalActive);
     }
 }
 
-// Disabled before the module loads and after it has exited.
-function syncExitState() {
-    if (settingsExit) {
-        settingsExit.disabled = (!emloop_request_exit || mtExited);
+const SETTINGS_TABS = ['open', 'download', 'exit'];
+
+// The tab the menu shows. It comes back to the same one when reopened, except
+// that the quit question is never left waiting.
+var settingsTab = 'open';
+
+// What NO on the quit question goes back to.
+var settingsTabBeforeExit = 'open';
+
+function exitAvailable() {
+    return !!emloop_request_exit && !mtExited;
+}
+
+function tabAvailable(tab) {
+    switch (tab) {
+        case 'download': return worldsAvailable();
+        case 'exit': return exitAvailable();
+        default: return true;
     }
+}
+
+// Shows the page of the tab picked, falling back on the first tab when that
+// one can no longer be used (say, once the module has exited).
+function syncTabs() {
+    if (!settingsTabButtons) {
+        return;
+    }
+    if (!tabAvailable(settingsTab)) {
+        settingsTab = 'open';
+    }
+    for (const tab of SETTINGS_TABS) {
+        const selected = (tab == settingsTab);
+        settingsTabButtons[tab].disabled = !tabAvailable(tab);
+        settingsTabButtons[tab].setAttribute('aria-selected', selected ? 'true' : 'false');
+        settingsPages[tab].style.display = selected ? 'block' : 'none';
+    }
+    renderWorlds();
+}
+
+function settingsSelectTab(tab) {
+    if (!tabAvailable(tab)) {
+        return;
+    }
+    if (tab == 'exit' && settingsTab != 'exit') {
+        settingsTabBeforeExit = settingsTab;
+    }
+    settingsTab = tab;
+    if (tab == 'download') {
+        listWorlds();
+    }
+    syncTabs();
+}
+
+// Called when the module loads and when it exits, which is when the download
+// and quit tabs come and go.
+function syncExitState() {
     syncDownloadState();
+}
+
+function exitLuantiCancel() {
+    settingsSelectTab(settingsTabBeforeExit);
 }
 
 // Shut the run down the way Ctrl-C would. main() returns once the game notices,
 // which arrives back here as emloop_exited().
 function exitLuanti() {
-    if (!emloop_request_exit || mtExited) {
+    if (!exitAvailable()) {
+        syncTabs();
         return;
     }
     settingsHide();
     emloop_request_exit();
 }
 
-// "Download world" lists the worlds folder, as the module sees it, under the
-// button; clicking one of them zips it up and downloads it. The listing and
+// The download tab lists the worlds folder, as the module sees it; clicking one of them zips it up and downloads it. The listing and
 // the zip are both made by the module (see the worlds section of
 // mainloop.cpp), so this works the same whatever the storage mode. Nothing
 // touches the disk: the zip comes back in pieces, and becomes a Blob.
 
 // Set once /luanti is mounted. The module cannot look at it before then.
 var worldsFsReady = false;
-
-// True while the world list is open, whether or not it has arrived yet.
-var worldsShown = false;
 
 // The world names last listed, or null while waiting for them.
 var worldsListed = null;
@@ -960,28 +1176,19 @@ function worldsAvailable() {
 // Called from syncExitState(), so it also runs when the module goes away. Any
 // zip still being made then is never going to finish.
 function syncDownloadState() {
-    if (!settingsDownload) {
-        return;
-    }
-    const available = worldsAvailable();
-    if (!available) {
+    if (!worldsAvailable()) {
         worldZips.clear();
-        worldsShown = false;
     }
-    settingsDownload.disabled = !available;
-    renderWorlds();
+    syncTabs();
 }
 
-function downloadWorldToggle() {
-    if (worldsShown || !worldsAvailable()) {
-        worldsShown = false;
-        renderWorlds();
+// Fetched afresh every time the tab is shown, so a world made since the last
+// time shows up.
+function listWorlds() {
+    if (!worldsAvailable()) {
         return;
     }
-    // Fetched afresh every time, so a world made since the last time shows up.
-    worldsShown = true;
     worldsListed = null;
-    renderWorlds();
     emloop_list_worlds();
 }
 
@@ -995,9 +1202,8 @@ function renderWorlds() {
     if (!settingsWorlds) {
         return;
     }
-    settingsWorlds.style.display = worldsShown ? 'block' : 'none';
     settingsWorlds.replaceChildren();
-    if (!worldsShown) {
+    if (settingsTab != 'download') {
         return;
     }
     const note = (text) => {
@@ -1089,9 +1295,7 @@ function setupSettingsMenu() {
     // The terminal already shows everything the console dock would, on the
     // screen the dock would have taken a slice of. irrlicht_first_frame()
     // brings the toggle back.
-    if (terminalActive) {
-        settingsConsoleToggle.style.display = 'none';
-    }
+    consoleButton.style.display = terminalActive ? 'none' : '';
 
     // Close the menu when a click lands anywhere else. Capture phase, because
     // the canvas swallows the events it receives.
@@ -1117,6 +1321,12 @@ function settingsToggle() {
 function settingsShow() {
     settingsMenu.style.display = 'block';
     settingsButton.setAttribute('aria-expanded', 'true');
+    if (settingsTab == 'exit') {
+        settingsTab = settingsTabBeforeExit;
+    }
+    if (settingsTab == 'download') {
+        listWorlds();
+    }
     syncConsoleState();
     syncExitState();
     refreshOpenState();
@@ -1159,7 +1369,7 @@ function readJoinCode() {
 var settingsJoinCode = '';
 
 // Where other players connect once this game has been opened to the
-// internet, as "host:port". Empty until then. The port belongs to the
+// internet, as "<host> port <port>". Empty until then. The port belongs to the
 // assignment the join code came with, so it goes when the join code changes.
 var settingsOpenWhere = '';
 
@@ -1176,20 +1386,20 @@ function refreshOpenState() {
         joinWatchStop();
     }
     if (!settingsOpening) {
-        setOpenLabel(OPEN_LABEL);
+        setOpenStatus('');
     }
     setOpenCopyLabel('Copy');
     syncOpenState();
 }
 
-// Shows either the button that opens the game to the internet, or, once it
-// is open, where other players connect.
+// The multiplayer button opens the game to the internet. Once it is open, the
+// button stays pressed, and where other players connect shows under it.
 function syncOpenState() {
     const open = (settingsOpenWhere != '');
-    settingsOpen.style.display = open ? 'none' : 'block';
+    settingsOpen.setAttribute('aria-pressed', open ? 'true' : 'false');
     settingsOpenInfo.style.display = open ? 'block' : 'none';
     settingsOpenWhereEl.innerText = settingsOpenWhere;
-    settingsOpen.disabled = (settingsJoinCode == '' || settingsOpening);
+    settingsOpen.disabled = !open && (settingsJoinCode == '' || settingsOpening);
     settingsUnblock.disabled = !(joinWatch && joinWatch.blocked > 0);
 }
 
@@ -1223,14 +1433,15 @@ function copyShownText(element, text, setLabel) {
     }
 }
 
-const OPEN_LABEL = 'Open to Internet';
-
-var openLabelTimer = 0;
-function setOpenLabel(text) {
-    clearTimeout(openLabelTimer);
-    settingsOpen.innerText = text;
+// How opening the game to the internet is going, under the icons: 'Opening...',
+// 'Failed', or '' for nothing to say.
+var openStatusTimer = 0;
+function setOpenStatus(text) {
+    clearTimeout(openStatusTimer);
+    settingsOpenStatus.innerText = text;
+    settingsOpenStatus.style.display = text ? 'block' : 'none';
     if (text == 'Failed') {
-        openLabelTimer = setTimeout(() => { setOpenLabel(OPEN_LABEL); }, 1500);
+        openStatusTimer = setTimeout(() => { setOpenStatus(''); }, 1500);
     }
 }
 
@@ -1260,19 +1471,19 @@ function copyOpenWhere() {
 // where they connect.
 function openToInternet() {
     const joinCode = settingsJoinCode;
-    if (!joinCode || settingsOpening || !mtLauncher) {
+    if (!joinCode || settingsOpening || settingsOpenWhere || !mtLauncher) {
         return;
     }
     settingsOpening = true;
-    setOpenLabel('Opening...');
+    setOpenStatus('Opening...');
     syncOpenState();
     const done = (where, err) => {
         settingsOpening = false;
         if (err) {
             consolePrint(`Could not open the game to the internet: ${err.message}`);
-            setOpenLabel('Failed');
+            setOpenStatus('Failed');
         } else {
-            setOpenLabel(OPEN_LABEL);
+            setOpenStatus('');
             // The address may have changed while the proxy was answering, and
             // the port would have gone with the old one.
             if (joinCode == settingsJoinCode) {
@@ -1292,8 +1503,8 @@ function openToInternet() {
 const OPEN_TIMEOUT_MS = 10000;
 
 // Asks the proxy to open the game the join code belongs to on a UDP port
-// anyone can reach. Resolves with "host:port", which is what Luanti
-// connects to. Asking again for the same join code gives the same port.
+// anyone can reach. Resolves with "<host> port <port>", the way Luanti's
+// connect screen asks for them, in two fields. Asking again for the same join code gives the same port.
 function requestOpen(proxyUrl, joinCode) {
     return new Promise((resolve, reject) => {
         const ws = new WebSocket(proxyUrl);
@@ -1324,9 +1535,7 @@ function requestOpen(proxyUrl, joinCode) {
                 const host = parts[2];
                 const port = Number(parts[3]);
                 if (host && Number.isInteger(port) && port > 0 && port < 65536) {
-                    // An IPv6 literal is bracketed, so the port stays apart.
-                    const shown = host.includes(':') ? `[${host}]` : host;
-                    settle(`${shown}:${port}`, null);
+                    settle(`${host} port ${port}`, null);
                     return;
                 }
             }
