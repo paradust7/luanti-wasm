@@ -360,6 +360,15 @@ canvas.emscripten {
   cursor: pointer;
 }
 
+/* How to set up Host Server, in Luanti's main menu, for it */
+#settings_open_tips {
+  margin: 8px 0 0 0;
+  padding-left: 18px;
+  font-size: 11px;
+  color: #444444;
+  text-align: left;
+}
+
 #settings_unblock {
   display: block;
   width: 100%;
@@ -524,10 +533,16 @@ const rtHTML = `
         </button>
         <div id="settings_open_status" style="display: none"></div>
         <div id="settings_open_info" style="display: none">
-          <div id="settings_open_label">Open to Internet:</div>
-          <div id="settings_open_hint">Host a game and then your friends can connect to:</div>
+          <div id="settings_open_label">Open to Internet!</div>
+          <div id="settings_open_hint">Host Server and then your friends can connect using:</div>
           <span id="settings_open_where" onclick="selectOpenWhere()"></span>
           <button id="settings_open_copy" onclick="copyOpenWhere()">Copy</button>
+          <ul id="settings_open_tips">
+            <li>Uncheck Announce Server</li>
+            <li>Name is your username</li>
+            <li>Password is your password</li>
+            <li>Server Port should be 30000</li>
+          </ul>
           <button id="settings_unblock" onclick="clearBlocked()" disabled title="Let blocked players ask to join again">Clear blocked IPs</button>
         </div>
       </div>
