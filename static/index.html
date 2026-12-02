@@ -40,6 +40,20 @@
           return [`wss://${host}:7777/`, `https://${host}:7770/`];
       }
 
+      // ?proxy= picks the proxy, for testing. The probe still runs, and what
+      // it found is printed, but this wins. A value that starts one of the
+      // PROXY_REGIONS hosts picks that host (?proxy=eu is eu.dustlabs.io);
+      // anything else is taken as a hostname of its own.
+      function proxyOverride() {
+          const value = (new URLSearchParams(window.location.search).get('proxy') || '').trim();
+          if (!value) {
+              return null;
+          }
+          const lower = value.toLowerCase();
+          const match = PROXY_REGIONS.find(([host]) => host.startsWith(lower));
+          return match ? match[0] : value;
+      }
+
       // Connects to every proxy at once and PINGs each over its WebSocket.
       // Resolves to [wsUrl, wtUrl] for the one with the best round trip, once
       // every proxy has answered or failed, or after PROXY_PROBE_MS at most.
@@ -143,12 +157,17 @@
                           winner = probe;
                       }
                   }
+                  const override = proxyOverride();
                   if (winner) {
                       consolePrint(`Selected proxy ${winner.host}, ${winner.region} (${winner.best} ms)`);
-                      resolve(proxyUrls(winner.host));
                   } else {
-                      consolePrint(`No proxy answered, using the default ${DEFAULT_PROXY_HOST}`);
-                      resolve(proxyUrls(DEFAULT_PROXY_HOST));
+                      consolePrint(`No proxy answered, ${override ? 'the default would be' : 'using the default'} ${DEFAULT_PROXY_HOST}`);
+                  }
+                  if (override) {
+                      consolePrint(`Using proxy ${override}, as ?proxy= asks`);
+                      resolve(proxyUrls(override));
+                  } else {
+                      resolve(proxyUrls(winner ? winner.host : DEFAULT_PROXY_HOST));
                   }
               }
 
