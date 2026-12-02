@@ -104,7 +104,7 @@ canvas.emscripten {
   margin-top: 4px;
   margin-left: auto;
   /* Wide enough for the icon row, and a typical host and port on one line */
-  width: 256px;
+  width: 288px;
   box-sizing: border-box;
   padding: 8px;
   border: 1px solid #888888;
@@ -234,6 +234,18 @@ canvas.emscripten {
 #settings_upload_status.done {
   color: #1d7a33;
   font-weight: bold;
+}
+
+#settings_page_about {
+  margin-top: 10px;
+}
+
+#settings_about_links {
+  margin-top: 6px;
+}
+
+#settings_about_links a {
+  color: #1f5fa8;
 }
 
 #settings_upload_restart {
@@ -585,6 +597,13 @@ const rtHTML = `
             <line x1="10" y1="17" x2="10.01" y2="17"/>
           </svg>
         </button>
+        <button id="settings_tab_about" class="settings_icon" role="tab" aria-selected="false" onclick="settingsSelectTab('about')" title="About" aria-label="About">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <line x1="12" y1="16" x2="12" y2="11"/>
+            <line x1="12" y1="7.5" x2="12.01" y2="7.5"/>
+          </svg>
+        </button>
         <button id="settings_tab_exit" class="settings_icon" role="tab" aria-selected="false" onclick="settingsSelectTab('exit')" title="Quit Luanti" aria-label="Quit Luanti">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 2v10"/>
@@ -620,6 +639,14 @@ const rtHTML = `
       <div id="settings_page_download" class="settings_page" role="tabpanel" style="display: none">
         <div class="settings_section_label">Download as .zip file:</div>
         <div id="settings_worlds"></div>
+      </div>
+      <div id="settings_page_about" class="settings_page" role="tabpanel" style="display: none">
+        <div>Emscripten port by paradust</div>
+        <div id="settings_about_links">
+          <a href="https://github.com/paradust7/luanti-wasm" target="_blank" rel="noopener noreferrer">Source</a>
+          |
+          <a href="https://discord.gg/q56krTAEBR" target="_blank" rel="noopener noreferrer">Discord</a>
+        </div>
       </div>
       <div id="settings_page_exit" class="settings_page" role="tabpanel" style="display: none">
         <div>Are you sure you want to quit Luanti?</div>
@@ -1324,7 +1351,7 @@ function syncConsoleState() {
     }
 }
 
-const SETTINGS_TABS = ['open', 'download', 'upload', 'disk', 'exit'];
+const SETTINGS_TABS = ['open', 'download', 'upload', 'disk', 'about', 'exit'];
 
 // The tabs that only ask a question, and so are never come back to when the
 // menu is reopened.
