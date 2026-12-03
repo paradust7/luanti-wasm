@@ -244,14 +244,21 @@ canvas.emscripten {
   text-align: center;
 }
 
+/* What each tab shows, at the top of its page */
+.settings_page_header {
+  margin-top: 10px;
+  margin-bottom: 6px;
+  font-size: 15px;
+  font-weight: bold;
+}
+
 #settings_open {
   width: 52px;
   height: 44px;
   margin: 8px auto 0;
 }
 
-/* "Are you sure you want to quit Luanti?" */
-#settings_page_exit, #settings_reset_ask, #settings_reset_again {
+#settings_reset_ask, #settings_reset_again {
   margin-top: 10px;
 }
 
@@ -296,10 +303,6 @@ canvas.emscripten {
 #settings_upload_status.done {
   color: #1d7a33;
   font-weight: bold;
-}
-
-#settings_page_about {
-  margin-top: 10px;
 }
 
 #settings_about_links {
@@ -566,41 +569,68 @@ canvas.emscripten {
   text-align: center;
 }
 
-#settings_open_label {
+#settings_open_label, #settings_open_tips_label {
   font-weight: bold;
+}
+
+#settings_open_tips_label {
+  margin-top: 10px;
 }
 
 #settings_open_hint {
   margin-top: 4px;
 }
 
+/* Address and port, with the copy button to their right */
+#settings_open_address {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* Two columns, labels and values, so the values line up */
 #settings_open_where {
-  display: block;
-  margin-top: 4px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+  row-gap: 2px;
+  min-width: 0;
+  text-align: left;
   color: black;
-  font-family: 'Lucida Console', Monaco, monospace;
-  /* A long hostname wraps rather than clips */
-  word-break: break-all;
   /* A single click takes the whole of it */
   user-select: all;
   -webkit-user-select: all;
   cursor: text;
 }
 
+/* The host and port themselves, which are what matter */
+.settings_open_value {
+  font-family: 'Lucida Console', Monaco, monospace;
+  /* A long hostname wraps rather than clips */
+  word-break: break-all;
+}
+
 #settings_open_copy {
-  display: block;
-  margin: 6px auto 0;
-  /* Fixed, so the button does not resize as its label changes */
-  min-width: 62px;
-  padding: 4px 8px;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 3px;
+  font-size: 11px;
+  line-height: 18px;
   cursor: pointer;
 }
 
-/* How to set up Host Server, in Luanti's main menu, for it */
+/* How to set up "Host Server", in Luanti's main menu, for it */
 #settings_open_tips {
-  margin: 8px 0 0 0;
+  /* As wide as its longest line, and centered, with the lines lined up on
+     the left */
+  display: table;
+  margin: 4px auto 0;
   padding-left: 18px;
-  font-size: 11px;
+  font-size: 13px;
   color: #444444;
   text-align: left;
 }
@@ -776,7 +806,8 @@ const rtHTML = `
         </button>
       </div>
       <div id="settings_page_open" class="settings_page" role="tabpanel" style="display: none">
-        <div class="settings_section_label">Allow Others to Join</div>
+        <div class="settings_page_header">Multiplayer</div>
+        <div class="settings_section_label">Allow Others to Join Your World</div>
         <button id="settings_open" class="settings_icon" onclick="openToInternet()" title="Open to Internet" aria-label="Open to Internet" aria-pressed="false">
           <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M2 8.8a15 15 0 0 1 20 0"/>
@@ -788,25 +819,33 @@ const rtHTML = `
         <div id="settings_open_status" style="display: none"></div>
         <div id="settings_open_info" style="display: none">
           <div id="settings_open_label">Open to Internet!</div>
-          <div id="settings_open_hint">Host Server and then your friends can connect using:</div>
-          <span id="settings_open_where" onclick="selectOpenWhere()"></span>
-          <button id="settings_open_copy" onclick="copyOpenWhere()">Copy</button>
+          <div id="settings_open_hint">Your friends can join your game using:</div>
+          <div id="settings_open_address">
+            <span id="settings_open_where" onclick="selectOpenWhere()"></span>
+            <button id="settings_open_copy" onclick="copyOpenWhere()" title="Copy" aria-label="Copy"></button>
+          </div>
+          <div id="settings_open_tips_label">In Luanti</div>
           <ul id="settings_open_tips">
-            <li>Uncheck Announce Server</li>
-            <li>Name is your username</li>
-            <li>Password is your password</li>
-            <li>Server Port should be 30000</li>
+            <li>Install a game</li>
+            <li>Create a world</li>
+            <li>Enable "Host Server"</li>
+            <li>Un-check "Announce Server"</li>
+            <li>"Name" is your username</li>
+            <li>"Password" is your password</li>
+            <li>"Server Port" should be 30000</li>
           </ul>
           <button id="settings_unblock" onclick="clearBlocked()" disabled title="Let blocked players ask to join again">Clear blocked IPs</button>
         </div>
       </div>
       <div id="settings_page_download" class="settings_page" role="tabpanel" style="display: none">
-        <div class="settings_section_label">Download world as .zip file:</div>
+        <div class="settings_page_header">Download</div>
+        <div class="settings_section_label">Download world as .zip file</div>
         <div id="settings_worlds"></div>
-        <div class="settings_section_label">Screenshots:</div>
+        <div class="settings_section_label">Screenshots</div>
         <div id="settings_screenshots"></div>
       </div>
       <div id="settings_page_about" class="settings_page" role="tabpanel" style="display: none">
+        <div class="settings_page_header">About</div>
         <div>Emscripten port by paradust</div>
         <div id="settings_about_links">
           <a href="https://github.com/paradust7/luanti-wasm" target="_blank" rel="noopener noreferrer">Source</a>
@@ -815,6 +854,7 @@ const rtHTML = `
         </div>
       </div>
       <div id="settings_page_exit" class="settings_page" role="tabpanel" style="display: none">
+        <div class="settings_page_header">Quit Luanti</div>
         <div>Are you sure you want to quit Luanti?</div>
         <div class="settings_confirm_buttons">
           <button onclick="exitLuanti()">YES</button>
@@ -822,6 +862,7 @@ const rtHTML = `
         </div>
       </div>
       <div id="settings_page_upload" class="settings_page" role="tabpanel" style="display: none">
+        <div class="settings_page_header">Upload</div>
         <div class="settings_section_label">Upload world from .zip</div>
         <div id="settings_upload_drop" role="button" tabindex="0" aria-label="Choose a .zip file to upload">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -854,7 +895,7 @@ const rtHTML = `
         </div>
       </div>
       <div id="settings_page_disk" class="settings_page" role="tabpanel" style="display: none">
-        <div class="settings_section_label">Disk Usage</div>
+        <div class="settings_page_header">Disk Usage</div>
         <div id="settings_disk_estimate"></div>
         <table id="settings_disk_table"></table>
         <button id="settings_reset_button" onclick="factoryResetStart()" disabled>DELETE ALL DATA</button>
@@ -2786,7 +2827,7 @@ function readJoinCode() {
 var settingsJoinCode = '';
 
 // Where other players connect once this game has been opened to the
-// internet, as "<host> port <port>". Empty until then. The port belongs to the
+// internet, as "<host> <port>", which is also what the copy button copies. Empty until then. The port belongs to the
 // assignment the join code came with, so it goes when the join code changes.
 var settingsOpenWhere = '';
 
@@ -2815,7 +2856,18 @@ function syncOpenState() {
     const open = (settingsOpenWhere != '');
     settingsOpen.setAttribute('aria-pressed', open ? 'true' : 'false');
     settingsOpenInfo.style.display = open ? 'block' : 'none';
-    settingsOpenWhereEl.innerText = settingsOpenWhere;
+    const [host, port] = settingsOpenWhere.split(' ');
+    settingsOpenWhereEl.replaceChildren();
+    if (open) {
+        for (const [label, value] of [['Address:', host], ['Port:', port]]) {
+            const labelEl = document.createElement('span');
+            labelEl.textContent = label;
+            const valueEl = document.createElement('span');
+            valueEl.className = 'settings_open_value';
+            valueEl.textContent = value;
+            settingsOpenWhereEl.append(labelEl, valueEl);
+        }
+    }
     settingsOpen.disabled = !open && (settingsJoinCode == '' || settingsOpening);
     settingsUnblock.disabled = !(joinWatch && joinWatch.blocked > 0);
 }
@@ -2862,10 +2914,28 @@ function setOpenStatus(text) {
     }
 }
 
+const COPY_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <rect x="8" y="2" width="8" height="4" rx="1"/>
+  <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+</svg>`;
+
+const COPIED_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <polyline points="20 6 9 17 4 12"/>
+</svg>`;
+
+// The copy button shows a clipboard, a tick once copied, or "Ctrl-C" when the
+// text was only selected, to be copied by hand.
 var openCopyLabelTimer = 0;
 function setOpenCopyLabel(text) {
     clearTimeout(openCopyLabelTimer);
-    settingsOpenCopy.innerText = text;
+    if (text == 'Copy') {
+        settingsOpenCopy.innerHTML = COPY_ICON;
+    } else if (text == 'Copied') {
+        settingsOpenCopy.innerHTML = COPIED_ICON;
+    } else {
+        settingsOpenCopy.innerText = text;
+    }
+    settingsOpenCopy.title = text;
     if (text != 'Copy') {
         openCopyLabelTimer = setTimeout(() => { setOpenCopyLabel('Copy'); }, 1500);
     }
@@ -2920,8 +2990,8 @@ function openToInternet() {
 const OPEN_TIMEOUT_MS = 10000;
 
 // Asks the proxy to open the game the join code belongs to on a UDP port
-// anyone can reach. Resolves with "<host> port <port>", the way Luanti's
-// connect screen asks for them, in two fields. Asking again for the same join code gives the same port.
+// anyone can reach. Resolves with "<host> <port>", the two fields Luanti's
+// connect screen asks for. Asking again for the same join code gives the same port.
 function requestOpen(proxyUrl, joinCode) {
     return new Promise((resolve, reject) => {
         const ws = new WebSocket(proxyUrl);
@@ -2952,7 +3022,7 @@ function requestOpen(proxyUrl, joinCode) {
                 const host = parts[2];
                 const port = Number(parts[3]);
                 if (host && Number.isInteger(port) && port > 0 && port < 65536) {
-                    settle(`${host} port ${port}`, null);
+                    settle(`${host} ${port}`, null);
                     return;
                 }
             }
