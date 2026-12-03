@@ -94,6 +94,68 @@ canvas.emscripten {
   color: white;
 }
 
+/* The note under the gear for new players (see coachMarkShow()). Styled like
+   the settings menu, with a shadow so it stands off the sky behind it. */
+#coach_mark {
+  position: relative;
+  margin-top: 16px;
+  margin-left: auto;
+  width: 440px;
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  padding: 20px 24px;
+  border: 1px solid #888888;
+  background-color: white;
+  color: black;
+  font-size: 26px;
+  line-height: 1.35;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  animation: coach_mark_in 0.3s ease-out;
+}
+
+/* The arrow, pointing up at the gear: a square turned on its corner, with
+   the bubble's own border on its two upper sides. Its center lines up with
+   the gear's (28px wide, flush with the right edge). */
+#coach_mark::before {
+  content: '';
+  position: absolute;
+  top: -9px;
+  right: 5px;
+  width: 16px;
+  height: 16px;
+  background-color: white;
+  border-top: 1px solid #888888;
+  border-left: 1px solid #888888;
+  transform: rotate(45deg);
+}
+
+/* Like the menu's own buttons: white on black */
+#coach_mark_ok {
+  display: block;
+  margin-top: 16px;
+  margin-left: auto;
+  padding: 8px 28px;
+  border: 1px solid #aaaaaa;
+  background-color: black;
+  color: white;
+  font-size: 24px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+#coach_mark_ok:hover {
+  background-color: #333333;
+}
+
+@keyframes coach_mark_in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #coach_mark { animation: none; }
+}
+
 /* The console is showing: the button looks held down */
 #console_button[aria-pressed="true"] {
   background-color: rgba(255, 255, 255, 0.25);
@@ -660,6 +722,10 @@ const rtHTML = `
         <path fill-rule="evenodd" d="M22.86 10.28A11.0 11.0 0 0 1 22.86 13.72L19.29 13.75A7.5 7.5 0 0 1 18.39 15.92L20.90 18.47A11.0 11.0 0 0 1 18.47 20.90L15.92 18.39A7.5 7.5 0 0 1 13.75 19.29L13.72 22.86A11.0 11.0 0 0 1 10.28 22.86L10.25 19.29A7.5 7.5 0 0 1 8.08 18.39L5.53 20.90A11.0 11.0 0 0 1 3.10 18.47L5.61 15.92A7.5 7.5 0 0 1 4.71 13.75L1.14 13.72A11.0 11.0 0 0 1 1.14 10.28L4.71 10.25A7.5 7.5 0 0 1 5.61 8.08L3.10 5.53A11.0 11.0 0 0 1 5.53 3.10L8.08 5.61A7.5 7.5 0 0 1 10.25 4.71L10.28 1.14A11.0 11.0 0 0 1 13.72 1.14L13.75 4.71A7.5 7.5 0 0 1 15.92 5.61L18.47 3.10A11.0 11.0 0 0 1 20.90 5.53L18.39 8.08A7.5 7.5 0 0 1 19.29 10.25L22.86 10.28ZM15.40 12.00A3.4 3.4 0 0 0 8.60 12.00A3.4 3.4 0 0 0 15.40 12.00Z"/>
       </svg>
       </button>
+    </div>
+    <div id="coach_mark" role="note" aria-label="Where the settings are" style="display: none">
+      <div id="coach_mark_text">New here? The <strong>settings</strong> menu lives up here.</div>
+      <button id="coach_mark_ok" onclick="coachMarkDismiss()">Got it</button>
     </div>
     <div id="settings_menu" style="display: none">
       <div id="settings_tabs" role="tablist">
@@ -1413,6 +1479,41 @@ function irrlicht_first_frame() {
     consoleButton.style.display = '';
     syncConsoleState();
     fixGeometry(true);
+    coachMarkShow();
+}
+
+// A note under the gear, for a player who has never been told it is there.
+// Shown when the game first appears, until it is acknowledged: by its button,
+// or by opening the menu it points to. After that, never again in this
+// browser.
+const COACH_MARK_DONE_KEY = 'luanti_coach_mark_done';
+
+function coachMarkDone() {
+    try {
+        return localStorage.getItem(COACH_MARK_DONE_KEY) == '1';
+    } catch (err) {
+        return false;
+    }
+}
+
+function coachMarkShow() {
+    if (coachMarkDone()) {
+        return;
+    }
+    document.getElementById('coach_mark').style.display = '';
+}
+
+function coachMarkDismiss() {
+    const mark = document.getElementById('coach_mark');
+    if (!mark || mark.style.display == 'none') {
+        return;
+    }
+    mark.style.display = 'none';
+    try {
+        localStorage.setItem(COACH_MARK_DONE_KEY, '1');
+    } catch (err) {
+        // Without localStorage, it comes back on the next visit.
+    }
 }
 
 // Puts the full-window terminal back over the canvas. Called once main() has
@@ -2618,6 +2719,7 @@ function settingsShown() {
 }
 
 function settingsToggle() {
+    coachMarkDismiss();
     if (settingsShown()) {
         settingsHide();
     } else {
