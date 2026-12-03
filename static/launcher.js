@@ -2746,13 +2746,15 @@ function setupSettingsMenu() {
 
     setupUploadDrop();
 
-    // Close the menu when a click lands anywhere else. Capture phase, because
-    // the canvas swallows the events it receives.
-    document.addEventListener('pointerdown', (e) => {
-        if (settingsShown() && !settingsPanel.contains(e.target)) {
+    // The menu stays open while the player interacts with Luanti, so that the
+    // instructions on the multiplayer tab stay visible while being followed.
+    // It closes when the gear is pressed again, or Luanti takes control of
+    // the mouse.
+    document.addEventListener('pointerlockchange', () => {
+        if (document.pointerLockElement && settingsShown()) {
             settingsHide();
         }
-    }, true);
+    });
 }
 
 function settingsShown() {
