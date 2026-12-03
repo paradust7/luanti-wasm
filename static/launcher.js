@@ -745,7 +745,7 @@ const rtHTML = `
         <div id="settings_about_links">
           <a href="https://github.com/paradust7/luanti-wasm" target="_blank" rel="noopener noreferrer">Source</a>
           |
-          <a href="https://discord.gg/q56krTAEBR" target="_blank" rel="noopener noreferrer">Discord</a>
+          <a href="https://discord.gg/sPdgUPcm4p" target="_blank" rel="noopener noreferrer">Discord</a>
         </div>
       </div>
       <div id="settings_page_exit" class="settings_page" role="tabpanel" style="display: none">

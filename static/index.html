@@ -3,9 +3,98 @@
   <head>
     <meta charset="utf-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <title>Luanti for the Web</title>
+    <title>Luanti for the Web - Play Luanti Online</title>
+
+    <!--
+      For search engines and link previews. The page launches straight into
+      the game, and the launcher clears <body>, so this all lives in <head>.
+    -->
+    <meta name="description" content="Play Luanti online, free in your web browser. Luanti (formerly Minetest) is the open-source voxel game engine. No install needed. Ported to WebAssembly with Emscripten by paradust. MIT-licensed source on GitHub.">
+    <meta name="author" content="paradust (paradust7)">
+    <link rel="canonical" href="https://luanti.dustlabs.io/">
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32">
+    <link rel="icon" type="image/png" href="/favicon.png" sizes="96x96">
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Luanti for the Web">
+    <meta property="og:title" content="Luanti for the Web">
+    <meta property="og:description" content="Play Luanti online, directly in your web browser. No install needed. Luanti (formerly Minetest), ported to WebAssembly by paradust.">
+    <meta property="og:url" content="https://luanti.dustlabs.io/">
+    <meta property="og:image" content="https://luanti.dustlabs.io/preview.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Luanti running in a web browser: a grassy hillside above the sea">
+    <meta name="twitter:card" content="summary_large_image">
+
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": ["VideoGame", "WebApplication"],
+          "@id": "https://luanti.dustlabs.io/#app",
+          "name": "Luanti for the Web",
+          "alternateName": ["Play Luanti Online", "Luanti WASM", "Minetest in the browser"],
+          "url": "https://luanti.dustlabs.io/",
+          "description": "Play Luanti online. Luanti (formerly Minetest), the free open-source voxel game engine, ported to the web with Emscripten and WebAssembly. Runs in the browser with no install, supports singleplayer, joining multiplayer servers, and hosting a world for friends.",
+          "image": "https://luanti.dustlabs.io/preview.png",
+          "screenshot": "https://luanti.dustlabs.io/preview.png",
+          "applicationCategory": "GameApplication",
+          "genre": ["Sandbox", "Voxel"],
+          "gamePlatform": "Web browser",
+          "operatingSystem": "Any",
+          "browserRequirements": "Requires JavaScript and WebAssembly",
+          "playMode": ["SinglePlayer", "MultiPlayer"],
+          "isAccessibleForFree": true,
+          "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+          "author": { "@id": "https://github.com/paradust7#person" },
+          "isBasedOn": {
+            "@type": "SoftwareApplication",
+            "name": "Luanti",
+            "alternateName": "Minetest",
+            "url": "https://www.luanti.org/"
+          },
+          "license": "https://opensource.org/licenses/MIT",
+          "sameAs": ["https://github.com/paradust7/luanti-wasm"],
+          "discussionUrl": "https://discord.gg/sPdgUPcm4p"
+        },
+        {
+          "@type": "SoftwareSourceCode",
+          "name": "luanti-wasm",
+          "description": "Emscripten / WebAssembly port of Luanti.",
+          "codeRepository": "https://github.com/paradust7/luanti-wasm",
+          "license": "https://opensource.org/licenses/MIT",
+          "programmingLanguage": ["C++", "JavaScript"],
+          "runtimePlatform": "WebAssembly (Emscripten)",
+          "author": { "@id": "https://github.com/paradust7#person" },
+          "targetProduct": { "@id": "https://luanti.dustlabs.io/#app" }
+        },
+        {
+          "@type": "Person",
+          "@id": "https://github.com/paradust7#person",
+          "name": "paradust",
+          "alternateName": "paradust7",
+          "url": "https://github.com/paradust7"
+        }
+      ]
+    }
+    </script>
   </head>
   <body style="background-color: black">
+    <noscript>
+      <div style="color: #ddd; font-family: sans-serif; max-width: 40em; margin: 2em auto; line-height: 1.5">
+        <h1>Luanti for the Web</h1>
+        <p>Play Luanti online. Luanti (formerly Minetest), the free open-source voxel game engine,
+          ported to the web with Emscripten and WebAssembly by paradust.</p>
+        <p><strong>JavaScript and WebAssembly must be enabled to play.</strong></p>
+        <p>
+          <a style="color: #8cf" href="https://github.com/paradust7/luanti-wasm">Source code on GitHub</a> (MIT License)
+          |
+          <a style="color: #8cf" href="https://discord.gg/sPdgUPcm4p">Discord</a>
+        </p>
+      </div>
+    </noscript>
     <script type="text/javascript" src="%__RELEASE_UUID__%/launcher.js"></script>
     <script type="text/javascript">
 
