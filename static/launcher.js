@@ -986,6 +986,14 @@ function loadWasm() {
     mtModuleScript.type = "text/javascript";
     mtModuleScript.src = RELEASE_DIR + "/luanti.js";
     mtModuleScript.async = true;
+    mtModuleScript.onerror = () => {
+        const message = `Could not load ${mtModuleScript.src}`;
+        consolePrint(message);
+        if (mtLauncher.onerror) {
+            mtLauncher.onerror(message);
+        }
+        startFailed(false);
+    };
     document.head.appendChild(mtModuleScript);
 }
 
@@ -996,6 +1004,10 @@ function callMain() {
     const [argc, argv] = makeArgv(fullargs);
     emloop_invoke_main(argc, argv);
     mtScheduler.setCondition("main_called");
+    // Dedicated server never draws a frame, so main() is when it is considered started.
+    if (terminalMode) {
+        startSucceeded();
+    }
 }
 
 var emloop_init_fs;
@@ -1070,6 +1082,13 @@ function initFs() {
                 '. Check that it exists and is served with the same ' +
                 'Cross-Origin-Embedder-Policy header as the page.');
         });
+        // Asked once the volume turns out to be held by someone else: how
+        // long to keep trying. See storageRetryMs().
+        w.addEventListener('message', (event) => {
+            if (event.data && event.data.cmd == 'busy') {
+                w.postMessage({ cmd: 'retry', ms: storageRetryMs() });
+            }
+        });
         w.postMessage({ buffer: HEAPU8.buffer, addr: addr });
         mtLauncher.volumeWorker = w;
     }
@@ -1110,8 +1129,13 @@ function emloop_fs_ready(active) {
 // Called by the wasm module instead of emloop_fs_ready() if the storage that
 // was asked for could not be set up. Nothing more happens after this.
 function emloop_fs_failed(message) {
-    mtLauncher.failStorage(`Could not set up ${mtLauncher.storageMode} storage: ${message}`);
+    mtLauncher.failStorage(`Could not set up ${mtLauncher.storageMode} storage: ${message}`,
+                           message.includes(VOLUME_BUSY_REASON));
 }
+
+// What volworker.js gives as the reason it could not open the volume when
+// another window has it open. Must match the text there.
+const VOLUME_BUSY_REASON = 'it is in use by another window or tab';
 
 // Called by the wasm module when reading or writing the volume failed while
 // running. The volume no longer matches what the module holds in memory, so
@@ -1124,14 +1148,14 @@ function emloop_storage_error(message) {
     if (typeof PThread !== 'undefined' && PThread.terminateAllThreads) {
         PThread.terminateAllThreads();
     }
-    if (mtLauncher && mtLauncher.volumeWorker) {
-        mtLauncher.volumeWorker.terminate();
-        mtLauncher.volumeWorker = null;
+    if (mtLauncher) {
+        mtLauncher.closeVolume();
     }
     // Nothing is left running, so leaving the page needs no confirmation.
     mtExited = true;
     syncExitState();
     consolePrint(message);
+    startFailed(false);
     if (factoryResetting) {
         // Shut down all the same, and everything is about to go anyway.
         setTimeout(factoryResetWipe, 0);
@@ -1384,6 +1408,7 @@ function irrlicht_first_frame() {
     }
     terminalActive = false;
     terminalContainer.style.display = 'none';
+    startSucceeded();
     // The console dock is how the log is read from here on.
     consoleButton.style.display = '';
     syncConsoleState();
@@ -1636,10 +1661,7 @@ const FACTORY_RESET_RETRY_MS = 10000;
 async function factoryResetWipe() {
     // Nothing holding a file open may be left: the volume's device worker in
     // 'volume' mode, the window lock in 'opfs' mode.
-    if (mtLauncher.volumeWorker) {
-        mtLauncher.volumeWorker.terminate();
-        mtLauncher.volumeWorker = null;
-    }
+    mtLauncher.closeVolume();
     mtLauncher.releaseStorageLock();
     document.getElementById('luanti_restart_panel')?.remove();
     settingsPanel.style.display = 'none';
@@ -3592,129 +3614,88 @@ function setupClipboardHandlers() {
     });
 }
 
-// The panel shown when the game cannot start because another window is
-// already running it. It is drawn over whatever the page is showing rather
-// than replacing it, so that cancelling leaves the player where they were.
-const busyCSS = `
-#luanti_busy_overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  z-index: 1000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: rgba(0, 0, 0, 0.65);
-  font-family: arial, sans-serif;
-}
+// The panel shown while Luanti is starting, in the middle of the terminal, so
+// that a first-time visitor knows the scrolling log is the game loading. It
+// goes once the game draws its first frame. If the start fails it turns into
+// a failure panel with a button to reload, and comes back for that even if
+// the player had closed it.
+//
+// Where the start has got to:
+//   starting  still loading
+//   done      the game is up, or Luanti has exited (the restart panel's turn)
+//   failed    the start failed and the panel says so
+var startState = 'starting';
 
-#luanti_busy_panel {
-  box-sizing: border-box;
-  max-width: 440px;
-  margin: 16px;
-  padding: 20px 24px 24px 24px;
-  border-radius: 8px;
-  background-color: #2b2f31;
-  color: #e8e8e8;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6);
-  text-align: center;
-}
-
-#luanti_busy_panel h2 {
-  margin: 0 0 12px 0;
-  font-size: 18px;
-  font-weight: bold;
-}
-
-#luanti_busy_panel p {
-  margin: 0 0 20px 0;
-  font-size: 14px;
-  line-height: 1.5;
-}
-
-#luanti_busy_buttons {
-  display: flex;
-  justify-content: center;
-}
-
-#luanti_busy_buttons button {
-  min-width: 120px;
-  margin: 0 6px;
-  padding: 9px 16px;
-  font-size: 14px;
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-#luanti_busy_cancel {
-  background-color: #4a4f52;
-  color: #e8e8e8;
-}
-
-#luanti_busy_retry {
-  background-color: #3d7ab5;
-  color: #ffffff;
-}
+const startHTML = `
+  <button id="luanti_start_close" type="button" title="Close"
+          aria-label="Close">&times;</button>
+  <div id="luanti_start_spinner" aria-hidden="true"></div>
+  <div id="luanti_start_failmark" aria-hidden="true">!</div>
+  <h2 id="luanti_start_title">Starting Luanti...</h2>
+  <button id="luanti_start_retry" type="button">Retry</button>
 `;
 
-const busyHTML = `
-  <div id="luanti_busy_panel" role="alertdialog" aria-modal="true"
-       aria-labelledby="luanti_busy_title" aria-describedby="luanti_busy_text">
-    <h2 id="luanti_busy_title">Luanti is running in another window</h2>
-    <p id="luanti_busy_text">Only one window at a time can use the saved games
-      and settings stored in this browser. Close the other window, then try
-      again.</p>
-    <div id="luanti_busy_buttons">
-      <button id="luanti_busy_cancel" type="button">Cancel</button>
-      <button id="luanti_busy_retry" type="button">Try Again</button>
-    </div>
-  </div>
-`;
+// Adds the style the start and restart panels share, once.
+function addPanelStyle() {
+    if (!document.getElementById('luanti_restart_style')) {
+        const style = document.createElement('style');
+        style.id = 'luanti_restart_style';
+        style.innerText = restartCSS;
+        document.head.appendChild(style);
+    }
+}
 
-// Puts the panel up and resolves to true if the player wants to try again,
-// false if they gave up.
-function askBusy() {
-    return new Promise((resolve) => {
-        if (!document.getElementById('luanti_busy_style')) {
-            const style = document.createElement('style');
-            style.id = 'luanti_busy_style';
-            style.innerText = busyCSS;
-            document.head.appendChild(style);
-        }
-        const overlay = document.createElement('div');
-        overlay.id = 'luanti_busy_overlay';
-        overlay.innerHTML = busyHTML;
-        document.body.appendChild(overlay);
+// Puts the panel up, unless it is up already. Called by the launcher once the
+// page is set up, and again by startFailed().
+function showStartPanel() {
+    if (document.getElementById('luanti_start_panel')) {
+        return;
+    }
+    addPanelStyle();
+    const panel = document.createElement('div');
+    panel.id = 'luanti_start_panel';
+    panel.setAttribute('role', 'status');
+    panel.setAttribute('aria-labelledby', 'luanti_start_title');
+    panel.innerHTML = startHTML;
+    document.body.appendChild(panel);
+    document.getElementById('luanti_start_close')
+        .addEventListener('click', () => panel.remove());
+    document.getElementById('luanti_start_retry')
+        .addEventListener('click', () => window.location.reload());
+}
 
-        const answer = (retry) => {
-            document.removeEventListener('keydown', onKey, true);
-            overlay.remove();
-            resolve(retry);
-        };
-        const onKey = (e) => {
-            if (e.key == 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                answer(false);
-            }
-        };
-        document.addEventListener('keydown', onKey, true);
-        document.getElementById('luanti_busy_cancel')
-            .addEventListener('click', () => answer(false));
-        const retryButton = document.getElementById('luanti_busy_retry');
-        retryButton.addEventListener('click', () => answer(true));
-        retryButton.focus();
-    });
+// The start went through: the game is on screen (or, in server mode, running).
+function startSucceeded() {
+    if (startState != 'starting') {
+        return;
+    }
+    startState = 'done';
+    document.getElementById('luanti_start_panel')?.remove();
+}
+
+// The start failed. `busy` if it was because another window has the saved
+// games open. Puts the panel back if it had been closed.
+function startFailed(busy) {
+    if (startState != 'starting') {
+        return;
+    }
+    startState = 'failed';
+    showStartPanel();
+    const panel = document.getElementById('luanti_start_panel');
+    panel.classList.add('luanti_failed');
+    panel.setAttribute('role', 'alertdialog');
+    document.getElementById('luanti_start_title').innerText = busy
+        ? 'Luanti is open in another browser window'
+        : 'Failed to start Luanti';
+    document.getElementById('luanti_start_retry').focus();
 }
 
 // The panel shown once Luanti has exited, offering to start it again. It
 // floats in the middle of the terminal without dimming it, so the end of the
 // log (often the reason it exited) stays readable around it.
+// The start panel (see showStartPanel()) shares the restart panel's look.
 const restartCSS = `
-#luanti_restart_panel {
+#luanti_restart_panel, #luanti_start_panel {
   position: fixed;
   top: 50%;
   left: 50%;
@@ -3734,7 +3715,7 @@ const restartCSS = `
   text-align: center;
 }
 
-#luanti_restart_panel h2 {
+#luanti_restart_panel h2, #luanti_start_panel h2 {
   margin: 0;
   font-size: 20px;
   font-weight: bold;
@@ -3745,7 +3726,7 @@ const restartCSS = `
   line-height: 1.4;
 }
 
-#luanti_restart_button {
+#luanti_restart_button, #luanti_start_retry {
   margin-top: 20px;
   min-width: 200px;
   padding: 14px 24px;
@@ -3758,11 +3739,11 @@ const restartCSS = `
   cursor: pointer;
 }
 
-#luanti_restart_button:hover {
+#luanti_restart_button:hover, #luanti_start_retry:hover {
   background-color: #4a8bc8;
 }
 
-#luanti_restart_close {
+#luanti_restart_close, #luanti_start_close {
   position: absolute;
   top: 6px;
   right: 6px;
@@ -3780,9 +3761,61 @@ const restartCSS = `
   cursor: pointer;
 }
 
-#luanti_restart_close:hover {
+#luanti_restart_close:hover, #luanti_start_close:hover {
   background-color: #4a4f52;
   color: #ffffff;
+}
+
+/* While starting, a spinner over the title. On failure, a red mark in its
+   place, and the retry button. */
+#luanti_start_spinner {
+  width: 32px;
+  height: 32px;
+  margin: 0 auto 16px auto;
+  box-sizing: border-box;
+  border: 4px solid #4a4f52;
+  border-top-color: #3d7ab5;
+  border-radius: 50%;
+  animation: luanti_spin 0.9s linear infinite;
+}
+
+@keyframes luanti_spin {
+  to { transform: rotate(360deg); }
+}
+
+#luanti_start_failmark {
+  display: none;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto 14px auto;
+  border-radius: 50%;
+  background-color: #d03a3a;
+  color: #ffffff;
+  font-size: 28px;
+  font-weight: bold;
+  line-height: 40px;
+}
+
+#luanti_start_retry {
+  display: none;
+}
+
+#luanti_start_panel.luanti_failed {
+  border-color: #d03a3a;
+}
+
+#luanti_start_panel.luanti_failed #luanti_start_spinner {
+  display: none;
+}
+
+#luanti_start_panel.luanti_failed #luanti_start_failmark,
+#luanti_start_panel.luanti_failed #luanti_start_retry {
+  display: block;
+}
+
+#luanti_start_panel.luanti_failed #luanti_start_retry {
+  margin-left: auto;
+  margin-right: auto;
 }
 `;
 
@@ -3807,12 +3840,10 @@ function showExitPanel(title, message, restart) {
     if (document.getElementById('luanti_restart_panel')) {
         return;
     }
-    if (!document.getElementById('luanti_restart_style')) {
-        const style = document.createElement('style');
-        style.id = 'luanti_restart_style';
-        style.innerText = restartCSS;
-        document.head.appendChild(style);
-    }
+    // Luanti is over, so the start is too, whichever way it went.
+    startState = 'done';
+    document.getElementById('luanti_start_panel')?.remove();
+    addPanelStyle();
     const panel = document.createElement('div');
     panel.id = 'luanti_restart_panel';
     panel.setAttribute('role', 'dialog');
@@ -3906,6 +3937,39 @@ class LuantiArgs {
 // Nothing reads or writes it; it exists only to be locked. See StorageLock.
 const LOCK_FILE = 'luanti/.lockfile';
 
+// Handing persistent storage over from one page to the next. A page lets go of
+// it (the volume's files, or the lock in 'opfs' mode) by ending the worker
+// that holds it, and the browser closes the handles some time after that: on
+// a reload, often after the new page has already tried to open them. So a page
+// that lets go writes down when it started to, and a page that finds the
+// storage held keeps trying for STORAGE_HANDOVER_MS if that was less than
+// STORAGE_HANDOVER_MS ago. If not, a window still running Luanti has it, and
+// there is no point waiting.
+const STORAGE_RELEASED_KEY = 'luanti_storage_released';
+const STORAGE_HANDOVER_MS = 5000;
+
+// Called by a page that holds persistent storage as it starts to let go.
+function noteStorageReleased() {
+    try {
+        localStorage.setItem(STORAGE_RELEASED_KEY, String(Date.now()));
+    } catch (err) {
+        // Without localStorage, a reload may find the storage still held.
+    }
+}
+
+// How long to keep trying to open persistent storage that is held, once it is
+// found to be.
+function storageRetryMs() {
+    let released = 0;
+    try {
+        released = Number(localStorage.getItem(STORAGE_RELEASED_KEY)) || 0;
+    } catch (err) {
+        return 0;
+    }
+    const age = Date.now() - released;
+    return (released > 0 && age >= 0 && age < STORAGE_HANDOVER_MS) ? STORAGE_HANDOVER_MS : 0;
+}
+
 // A minetest.conf key and value as the module's parser reads them: one line
 // each, and nothing that would look like the start of another entry.
 function confPair(key, value) {
@@ -3932,18 +3996,13 @@ class StorageLock {
     #worker = null;
     #held = false;
 
-    // Returns True on success, false if another window is holding the lock.
+    // Returns true on success, false if another window is holding the lock.
+    // Throws if the lock worker could not be loaded.
     async acquire() {
         if (this.#held) {
             return true;
         }
-        let reply;
-        try {
-            reply = await this.#ask({ cmd: 'lock', path: LOCK_FILE });
-        } catch (err) {
-            alert(`Could not lock persistent storage: ${err.message}`);
-            return false;
-        }
+        const reply = await this.#ask({ cmd: 'lock', path: LOCK_FILE });
         if (reply.ok) {
             this.#held = true;
             return true;
@@ -3957,6 +4016,9 @@ class StorageLock {
     }
 
     release() {
+        if (this.#held) {
+            noteStorageReleased();
+        }
         if (this.#worker) {
             // Ending the worker releases the handle, and still works while the
             // page is being torn down.
@@ -4037,16 +4099,18 @@ class LuantiLauncher {
         // The lock would go away on its own when the page is destroyed, but doing it
         // here makes it happen sooner.
         window.addEventListener('pagehide', (event) => {
+            if (!event.persisted && this.#holdsVolume()) {
+                // Before the commit, which can take a while: the page is
+                // letting go from here on. See STORAGE_HANDOVER_MS.
+                noteStorageReleased();
+            }
             this.#syncVolume();
             if (!event.persisted) {
                 // The device worker would otherwise keep the volume's files
                 // open until this document is destroyed, and a reloaded page
                 // could not open them. Terminating still lets go of them
-                // asynchronously, which volworker.js allows for by retrying.
-                if (this.volumeWorker) {
-                    this.volumeWorker.terminate();
-                    this.volumeWorker = null;
-                }
+                // asynchronously, which the next page allows for by retrying.
+                this.closeVolume();
                 this.#lock.release();
             }
         });
@@ -4059,6 +4123,7 @@ class LuantiLauncher {
         });
 
         activateBody();
+        showStartPanel();
         startTerminal().catch((err) => {
             consolePrint(`Could not start the terminal: ${err.message}`);
         });
@@ -4097,8 +4162,9 @@ class LuantiLauncher {
     }
 
     // Stops everything with an error the player gets to see. Called before
-    // the probe has run, it keeps the storage from ever being set up.
-    failStorage(message) {
+    // the probe has run, it keeps the storage from ever being set up. `busy`
+    // if the storage is in use by another window.
+    failStorage(message, busy = false) {
         if (this.storageFailed) {
             return;
         }
@@ -4106,9 +4172,8 @@ class LuantiLauncher {
         consolePrint(message);
         if (this.onerror) {
             this.onerror(message);
-        } else {
-            alert(message);
         }
+        startFailed(busy);
     }
 
     // Everything that has to happen before the module is asked to mount
@@ -4118,12 +4183,32 @@ class LuantiLauncher {
             return;
         }
         if (this.storageMode == 'opfs') {
-            while (!(await this.#lock.acquire())) {
-                if (!(await askBusy())) {
-                    this.failStorage("Persistent storage is in use by another window. " +
-                                     "Close it and reload this page.");
+            // A reloaded page may get here before the old page's lock worker
+            // has let go of the lock. See STORAGE_HANDOVER_MS.
+            let deadline = null;
+            let delay = 25;
+            for (;;) {
+                let locked;
+                try {
+                    locked = await this.#lock.acquire();
+                } catch (err) {
+                    this.failStorage(`Could not lock persistent storage: ${err.message}`);
                     return;
                 }
+                if (locked) {
+                    break;
+                }
+                if (deadline === null) {
+                    deadline = performance.now() + storageRetryMs();
+                }
+                if (performance.now() >= deadline) {
+                    this.failStorage("Persistent storage is in use by another window. " +
+                                     "Close it and reload this page.", true);
+                    return;
+                }
+                await new Promise((resolve) => setTimeout(resolve,
+                    Math.min(delay, Math.max(0, deadline - performance.now()))));
+                delay = Math.min(delay * 2, 500);
             }
         }
         mtScheduler.setCondition("storageProbed");
@@ -4286,6 +4371,9 @@ class LuantiLauncher {
             } else {
                 alert(`Error while loading ${packUrl}. Please refresh page`);
             }
+            // Only counts while starting: a pack added later failing leaves
+            // the game running.
+            startFailed(false);
             throw new Error(`${err}`);
         }
         // This could be null if the header is missing
@@ -4336,15 +4424,37 @@ class LuantiLauncher {
         mtScheduler.setCondition("launch_called");
     }
 
-    // Called when Luanti exits
+    // Called when Luanti exits, while the module's threads are still there.
     releaseStorageLock() {
         if (this.storageMode == 'volume') {
-            // The device worker keeps the volume open until the page goes
-            // away, so another window could not use it yet anyway.
             this.#syncVolume();
+            // Nothing uses the volume once Luanti has exited (mtExited keeps
+            // every call out of the module), so the device worker can let go
+            // of its files now, and a reload from the exit panel finds them
+            // free. After this returns, once the runtime has shut down and no
+            // thread can be waiting on the worker.
+            setTimeout(() => this.closeVolume(), 0);
             return;
         }
         this.#lock.release();
+    }
+
+    // Whether this page has the volume's files open.
+    #holdsVolume() {
+        return this.storageMode == 'volume' && this.storageActive && !!this.volumeWorker;
+    }
+
+    // Ends the volume's device worker, which lets go of the volume's files.
+    // Nothing may use the volume after this.
+    closeVolume() {
+        if (!this.volumeWorker) {
+            return;
+        }
+        if (this.#holdsVolume()) {
+            noteStorageReleased();
+        }
+        this.volumeWorker.terminate();
+        this.volumeWorker = null;
     }
 
     // Internal. Called by callMain(), once the module is ready and every pack

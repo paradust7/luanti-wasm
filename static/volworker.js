@@ -20,11 +20,6 @@ const ERROR_BYTES = 40, ERROR_LEN = 256;
 const OP_READ = 1, OP_WRITE = 2, OP_TRUNCATE = 3, OP_SIZE = 4, OP_FLUSH = 5;
 const DEV_FAILED = -1, DEV_QUOTA = -2;
 
-// How long to keep retrying while the volume's files are held by someone else.
-// A reloaded page usually gets here before the old page's worker has let go of
-// its handles, which happens asynchronously after that page is gone.
-const OPEN_RETRY_MS = 5000;
-
 // Opens a sync access handle on each file, or throws. On failure, any handle
 // that did open is closed again.
 async function openAll(root) {
@@ -43,26 +38,62 @@ async function openAll(root) {
     return handles;
 }
 
+// Set while waiting for the page to answer askRetry().
+let answerRetry = null;
+
+// Asks the page how long to keep trying while the volume's files are held by
+// someone else. Only the page can tell (from localStorage, which workers
+// cannot read) whether another page let go of the volume a moment ago, in
+// which case its handles are most likely still on their way to being closed.
+// Otherwise it is a window still running Luanti, and the answer is 0.
+function askRetry() {
+    return new Promise((resolve) => {
+        answerRetry = resolve;
+        postMessage({ cmd: 'busy' });
+    });
+}
+
 async function openWithRetry() {
     const root = await navigator.storage.getDirectory();
-    const deadline = performance.now() + OPEN_RETRY_MS;
+    let deadline = null;
     let delay = 25;
     for (;;) {
         try {
             return await openAll(root);
         } catch (err) {
-            if (!(err && err.name == 'NoModificationAllowedError') ||
-                performance.now() + delay > deadline) {
+            if (!(err && err.name == 'NoModificationAllowedError')) {
+                throw err;
+            }
+            if (deadline === null) {
+                deadline = performance.now() + await askRetry();
+            }
+            if (performance.now() >= deadline) {
                 throw err;
             }
         }
-        await new Promise((resolve) => setTimeout(resolve, delay));
+        // The last try comes right at the deadline, so that the whole time
+        // the page asked for is used.
+        await new Promise((resolve) => setTimeout(resolve,
+            Math.min(delay, Math.max(0, deadline - performance.now()))));
         delay = Math.min(delay * 2, 500);
     }
 }
 
-onmessage = async (e) => {
-    const { buffer, addr } = e.data;
+// The first message starts the worker; later ones answer askRetry().
+onmessage = (e) => {
+    if (e.data && e.data.cmd == 'retry') {
+        if (answerRetry) {
+            const resolve = answerRetry;
+            answerRetry = null;
+            resolve(e.data.ms);
+        }
+        return;
+    }
+    start(e.data);
+};
+
+async function start(data) {
+    const { buffer, addr } = data;
     const i32 = new Int32Array(buffer, addr, 10);
     const f64 = new Float64Array(buffer, addr + OFFSET_BYTES, 1);
     let handles;
@@ -70,8 +101,10 @@ onmessage = async (e) => {
         handles = await openWithRetry();
     } catch (err) {
         console.error('volworker: could not open the volume:', err);
-        // Only one handle may be open on a file, so after retrying for a
-        // while this almost always means another window or tab has it open.
+        // Only one handle may be open on a file, so after retrying for as
+        // long as the page asked, this means another window or tab has it
+        // open.
+        // The launcher looks for this text (VOLUME_BUSY_REASON) to say so.
         const why = (err && err.name == 'NoModificationAllowedError')
             ? 'it is in use by another window or tab'
             : `${err && err.name}: ${err && err.message}`;
@@ -86,7 +119,7 @@ onmessage = async (e) => {
     Atomics.store(i32, READY, 1);
     Atomics.notify(i32, READY);
     serve(buffer, i32, f64, handles);
-};
+}
 
 function serve(buffer, i32, f64, handles) {
     // Whether the handles accept views of shared memory. If not, data is
